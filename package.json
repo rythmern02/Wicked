@@ -1,0 +1,58 @@
+{
+  "name": "wicked",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Wicked \u2014 zero-knowledge institutional equity dark pool and selective-disclosure vault on Midnight. Move size in silence.",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "compact": "./.tools/compact",
+    "compile": "node scripts/compile.mjs",
+    "compile:fast": "node scripts/compile.mjs --fast",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:sim": "vitest run test/sim",
+    "test:e2e": "node scripts/run-e2e.mjs",
+    "env:up": "docker compose up -d --wait",
+    "env:down": "docker compose down",
+    "proof:up": "docker compose up -d --wait proof-server",
+    "verify": "npm run compile:fast && npm run typecheck && npm run test:sim",
+    "release:evidence": "node scripts/release-evidence.mjs",
+    "wait:dust": "vite-node scripts/wait-for-dust.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0",
+    "vite": "6.4.5",
+    "vitest": "^5.0.4",
+    "@types/ws": "^8.5.9",
+    "vite-node": "^6.0.0"
+  },
+  "dependencies": {
+    "@midnight-ntwrk/compact-runtime": "0.21.0",
+    "@midnight-ntwrk/midnight-js-contracts": "5.0.1",
+    "@midnight-ntwrk/midnight-js-http-client-proof-provider": "5.0.1",
+    "@midnight-ntwrk/midnight-js-indexer-public-data-provider": "5.0.1",
+    "@midnight-ntwrk/midnight-js-level-private-state-provider": "5.0.1",
+    "@midnight-ntwrk/midnight-js-node-zk-config-provider": "5.0.1",
+    "@midnight-ntwrk/midnight-js-protocol": "5.0.1",
+    "@midnight-ntwrk/midnight-js-types": "5.0.1",
+    "@midnight-ntwrk/midnight-js-utils": "5.0.1",
+    "@midnightntwrk/wallet-sdk": "2.0.1",
+    "@midnight-ntwrk/testkit-js": "5.0.1",
+    "pino": "^9.0.0",
+    "pino-pretty": "^13.0.0",
+    "rxjs": "^7.8.2",
+    "ws": "^8.14.2"
+  },
+  "overrides": {
+    "@midnightntwrk/wallet-sdk": "2.0.1",
+    "@midnightntwrk/ledger-v9": "1.0.2",
+    "@midnightntwrk/onchain-runtime-v4": "4.0.2"
+  }
+}
