@@ -158,3 +158,104 @@ The attestation carries a `marketClosed` flag. When set, the settlement circuit 
 2. Oracle attestation signed, fresh, for this `assetId` and this `epoch`.
 3. Both order commitments open correctly to the revealed orders (`persistentCommit` with each trader's salt).
 4. Both Schnorr intents verify against the traders' registered verification keys over `intentDigest(orderCommitment, nullifier, proceedsCommitment, changeCommitment, price, epoch)`.
+5. `P_buyLimit >= P_mid >= P_sellLimit`, or band-overlap if `marketClosed`.
+6. Strict conservation: `Δequity_A + Δequity_B == 0` and `ΔUSDG_A + ΔUSDG_B + fee == 0`.
+7. Both notes prove membership against a historic root; neither nullifier is in `spent`.
+8. Insert both nullifiers; append four trader output commitments and a blinded treasury fee note. No public fee accumulator is maintained.
+
+**Factoring, deliberately:** the circuit is written as `settleHalf(side)` called twice, so the Phase-2 `claimContractCall` split-prover path is a refactor, not a rewrite.
+
+**Deleted on purpose:** partial fills. Orders are **discrete lots**, all-or-nothing. This removes combinatorial pre-authorization of output notes entirely.
+
+**`packages/matcher`** runs the epoch state machine, pairs complementary revealed orders at the fixed midpoint, collects signed intents, and submits one `settleMatch` transaction per pair. It holds **no keys and no funds**.
+
+**Gate:** two simulated institutions settle; both balances move correctly; nothing identifying lands on chain. Negative tests: limit-price violation, conservation violation, double-spend, replayed intent, wrong-epoch attestation, forged intent signature — each rejected.
+
+---
+
+### Stage 6 — Selective disclosure (F6)
+**Partial:** exact-scope encrypted exports and authenticated whole-history journals are implemented. The scoped ZK completeness construction below remains a target; see the status document for its limits.
+
+**Goal:** the moat.
+
+Key hierarchy in `packages/sdk`:
+
+```
+sk_spend     — HSM/MPC. Signs intents. Never exported.
+vk_master    — decrypts the account's full note history.
+vk_audit     — KDF(vk_master, epochStart, epochEnd, assetId). Read-only, scoped.
+```
+
+`vk_audit` cannot derive `sk_spend` — the derivation is one-way by construction.
+
+Each settlement emits a note payload encrypted to the owner's viewing key. The **completeness proof** demonstrates that a disclosed trade log accounts for 100% of the nullifiers that account inserted within the window: the auditor recomputes each disclosed trade's nullifier and checks the set matches the on-chain nullifiers attributable to that account in that range. An omitted trade leaves an unaccounted nullifier and the proof fails.
+
+**Gate:** a scoped key decrypts exactly its window and nothing outside it. Removing one trade from the log makes the completeness proof fail.
+
+---
+
+### Stage 7 — Governance and hardening (F7)
+Rotatable `admin`, `oracleVk`, `issuerVk`; asset registration and the eligibility allow-list; a `paused` flag gating every value-moving circuit; epoch pruning so public state stays bounded.
+
+All of it goes through **one** exported circuit, `govern`, dispatching on a `GovAction`. That is forced, not stylistic: a deploy carries one verifier key per exported circuit, and ledger 9 rejects a transaction past a hard size limit. Wicked's sixteen-circuit deploy was refused by the node with `Transaction would exhaust the block limits`; eight deploy in about 19 seconds. The admin surface is where that budget is cheapest to reclaim, so nine governance circuits became one dispatch with a few unused parameters per call. Each branch keeps its own assertions — what is checked did not change, only how it is reached. `packages/sdk/src/govern.ts` builds the argument tuples so call sites stay readable.
+
+**Gate:** rotation tests; an ex-admin is rejected; a paused contract rejects deposits, orders, and settlements. Pre-deployment checklist from the official security guide signed off item by item in `docs/THREAT_MODEL.md`.
+
+---
+
+### Stage 8 — Blind RFQ (F5) — P2
+**Partial:** `contracts/rfq.compact` now defines the pure request/quote primitives and the SDK implements blind two-sided quote discovery and selection. Exact size, direction, limit, owner and salt stay out of the maker envelope. These helpers add no provable entry point.
+
+**Remaining:** funded inventory/bond reservation, taker fee escrow, winning-quote execution into the core vault, refunds and verifiable slashing. Follow [RFQ_DESIGN.md](RFQ_DESIGN.md); a signed quote or a bond reference alone does not meet this stage's gate.
+
+---
+
+### Stage 9 — Tier 3 adapter (F8) — gated
+`packages/adapter` defines `SettlementAdapter` — `quote()`, `route(bundle)`, `confirm(receipt)` — plus `MockAdapter` and the omnibus bundler (randomized time-bucketed aggregation of multiple users' net flow). A NightMode adapter is written when NightMode ships. **Nothing in Stages 1–8 imports this package.**
+
+---
+
+## 2. Testing strategy
+
+Two layers, both required.
+
+**Simulator (`test/sim`, `*.sim.test.ts`).** In-memory, no network, no proofs. Runs the compiler's JS output against `compact-runtime` via a small vendored harness (`Sim.deploy` / `.call` / `.as()` / `.ledger()`). `compile:fast` (`--skip-zk`) output is enough. Fast enough that every guard gets a negative test. Includes `assertNotInPublicState`, which walks the decoded ledger and fails if any declared secret appears anywhere in it.
+
+> The official harness `@midnightntwrk/mnkit-sim` is at `0.2.0-rc.2` in the examples repo but only `0.0.1` on npm, so Wicked vendors an equivalent harness rather than depending on an unreleased package.
+
+**Devnet (`test/e2e`).** Real node, indexer, and proof server from `compose.yml`. Real proofs. Covers the full lifecycle and the privacy assertions against genuinely published state.
+
+The harness lives in `src/`: `config.ts` reads every endpoint from `toolchain.json`, `wallet.ts` builds the fee-paying wallet and does the ledger 9 balance-sign-finalize dance through wallet SDK 2, and `providers.ts` assembles the Midnight.js 5 provider bundle.
+
+**One wallet, four identities.** A single funded wallet pays every fee, while the admin, both institutions and the matcher are four separate private states. That is the identity model working as designed: ownership, spending authority and compliance eligibility all come from witness material, never from the wallet that submits. The payer wallet is independent of trading ownership. Public per-account journal updates nevertheless reveal the participating account tags; see the privacy limits in the status document.
+
+Run it with `npm run env:up`, then `npm run wait:dust` — **synced is not funded**, and a wallet with no DUST fails opaquely later — then `npm run test:e2e`.
+
+**Non-negotiable test rules, from the official guidance:**
+
+- Compiling and passing tests prove *nothing* about privacy. Read the ledger back and assert on it.
+- A failing `assert` rejects locally, before proving and before submission — negative tests are nearly free, so write one for every guard.
+- Supply deliberately lying witnesses. An unconstrained witness is a value the prover chooses.
+- Tests sharing a wallet cannot run in parallel: `fileParallelism: false`.
+
+---
+
+## 3. Risk register
+
+| Risk | Severity | Response |
+|---|---|---|
+| NightMode / bridges slip past Q1 2027 | High | **Already contained.** Tier 3 is adapter-gated; v1.0 ships complete without it |
+| Contract-to-contract calls stay unshielded-only, blocking the split prover | Medium | v1.0 does not depend on it. Matcher-proved settlement is the shipping design; the circuit is pre-factored for the swap |
+| Settlement circuit too large → slow proofs | Medium | Pairwise (not N-way) settlement keeps cost constant in book depth. `transientHash` for in-circuit checks; `persistent*` only for ledger-bound values. Measure gate count per stage, not at the end |
+| Matcher observes post-reveal flow | Medium | Stated honestly in the PRD. No price discretion, no forgery, no custody. TEE deployment, self-matching, then split proving |
+| Recompile invalidates deployed verifier keys | Medium | Deploy with a maintenance authority from the first mainnet deployment. Pin the toolchain in `toolchain.json` and never bump it for one contract |
+| Public state growth | Medium | Epoch-scoped orders; nullifiers are permanent, designed in from Stage 2 |
+| Regulatory posture of a non-custodial dark pool | High | Compliance gate is mandatory and pre-deposit, not optional. Legal review before mainnet — a gate on P3, not an engineering task |
+
+---
+
+## 4. Definition of done
+
+Stage N is done when it compiles with the pinned toolchain, has a positive simulator test, has a negative test for **every** assert it introduces, and — for any stage touching private data — has an `assertNotInPublicState` assertion covering each "never on chain" claim it makes.
+
+v1.0 is done when criteria **A1–A10** in PRD §7 are green.
