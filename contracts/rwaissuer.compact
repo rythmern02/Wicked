@@ -1,0 +1,56 @@
+// A reference RWA token issuer — the counterpart Wicked deliberately is NOT.
+//
+// Wicked custodies tokenized equities and a quote stablecoin; it never issues
+// them. That separation is the real architecture (an RWA issuer or a
+// stablecoin issuer mints; a venue custodies and matches), and it is also a
+// hard requirement for testing: a devnet wallet cannot deposit a tokenized
+// equity into Wicked's vault unless something minted that equity to it first.
+//
+// So this contract exists to make the devnet suite honest. It is a minimal
+// MIP-0011-style fungible shielded token: one token type per deployment, its
+// domain fixed at construction, and a colour derived from this contract's own
+// address so no other contract can mint it.
+//
+// It is intentionally NOT access-controlled. A real issuer gates minting on an
+// issuance authority; this one is a test fixture whose only job is to put
+// spendable shielded tokens in a devnet wallet, and gating it would add a
+// verifier key and a private-state dance for no test value. Do not deploy it
+// anywhere that matters.
+pragma language_version 0.28;
+import CompactStandardLibrary;
+
+export sealed ledger _domain: Bytes<32>;
+export ledger _totalMinted: Uint<128>;
+
+constructor(domain: Bytes<32>) {
+  _domain = disclose(domain);
+}
+
+// MUST be computed at call time, never precomputed in the constructor:
+// `kernel.self()` resolves differently during construction. Off chain the same
+// value comes from `rawTokenType(domain, contractAddress)`, which is how the
+// test derives the colour without sending a transaction.
+export circuit tokenColor(): Bytes<32> {
+  return tokenType(_domain, kernel.self());
+}
+
+// The nonce must be fresh and uniformly random. With a secret random nonce the
+// commitment is unlinkable to its recipient; a nonce derived from public state
+// would let anyone recompute the commitment by enumerating candidate keys.
+export circuit mint(
+  recipient: ZswapCoinPublicKey,
+  amount: Uint<64>,
+  nonce: Bytes<32>
+): ShieldedCoinInfo {
+  assert(disclose(amount) > 0, "issuer: mint amount must be positive");
+  assert(recipient.bytes != default<Bytes<32>>, "issuer: refusing to mint to the zero address");
+
+  const coin = mintShieldedToken(
+    _domain,
+    disclose(amount),
+    disclose(nonce),
+    left<ZswapCoinPublicKey, ContractAddress>(disclose(recipient))
+  );
+  _totalMinted = (_totalMinted + (disclose(amount) as Uint<128>)) as Uint<128>;
+  return coin;
+}

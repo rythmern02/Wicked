@@ -1,0 +1,49 @@
+// Tier 2 wire protocol. Pure primitives only; escrow and execution are not
+// implemented by this module. Imported by the core so clients use its exact
+// encodings without adding an exported, provable circuit to the deploy.
+module rfq {
+  import CompactStandardLibrary;
+
+  export struct Terms {
+    venue: Bytes<32>;
+    assetId: Bytes<32>;
+    quoteAssetId: Bytes<32>;
+    sizeBucket: Uint<8>;
+    expiry: Uint<64>;
+  }
+
+  export struct Request {
+    terms: Terms;
+    commitment: Bytes<32>;
+  }
+
+  // Makers quote both sides for the whole bucket. The exact quantity and
+  // direction stay on the taker's device during quote discovery.
+  export struct Quote {
+    requestCommitment: Bytes<32>;
+    maker: Bytes<32>;
+    bidPrice: Uint<64>;
+    askPrice: Uint<64>;
+    expiry: Uint<64>;
+    nonce: Bytes<32>;
+    bondId: Bytes<32>;
+    revision: Uint<32>;
+  }
+
+  export pure circuit requestCommitment(
+    terms: Terms, side: Uint<8>, lots: Uint<32>, limitPrice: Uint<64>,
+    owner: Bytes<32>, salt: Bytes<32>
+  ): Bytes<32> {
+    return persistentCommit<[Bytes<13>, Terms, Uint<8>, Uint<32>, Uint<64>, Bytes<32>]>(
+      ["wicked:rfq:v1", terms, side, lots, limitPrice, owner], salt);
+  }
+
+  export pure circuit quoteDigest(request: Request, quote: Quote): Vector<4, Field> {
+    return [
+      transientHash<[Bytes<15>, Terms, Bytes<32>]>(["wicked:quote:v1", request.terms, request.commitment]),
+      transientHash<[Bytes<32>, Bytes<32>, Bytes<32>]>([quote.requestCommitment, quote.maker, quote.bondId]),
+      transientHash<[Uint<64>, Uint<64>]>([quote.bidPrice, quote.askPrice]),
+      transientHash<[Uint<64>, Bytes<32>, Uint<32>]>([quote.expiry, quote.nonce, quote.revision])
+    ];
+  }
+}
