@@ -1,0 +1,11 @@
+node_modules/
+contracts/managed/
+dist/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+.tools/compact
+
+.tools/artifact-lock/
