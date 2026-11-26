@@ -1,0 +1,164 @@
+// Wicked — attested off-chain data, verified inside the proof.
+//
+// Midnight has no oracle. There is no price feed to read, and nothing on the
+// public roadmap provides one. So prices and compliance credentials enter
+// Wicked the only sound way they can: as data signed off-chain by a registered
+// key and verified IN-CIRCUIT with `jubjubSchnorrVerify`.
+//
+// This is not a workaround, it is strictly better than reading a feed. A
+// compromised relay, indexer, or RPC endpoint cannot inject a price, because
+// the signature is checked as part of the proof. The only trusted party is the
+// holder of the attestor key, which is on the ledger and rotatable.
+//
+// Chainlink / Pyth / NBBO data is the INPUT to our attestor service. It is not
+// an on-chain dependency.
+//
+// wicked.compact imports this with `prefix Attest_`.
+
+module attest {
+  import CompactStandardLibrary;
+
+
+  // ------------------------------------------------------------------
+  // Price attestation
+  // ------------------------------------------------------------------
+
+  // What the oracle signs. `midpoint` is (bid + ask) / 2 in quote-asset minor
+  // units per lot, computed off-chain from the global equity market.
+  //
+  // `marketClosed` is the whole weekend-arbitrage defence. When the underlying
+  // exchange is shut, a Friday-close midpoint is a stale price that an
+  // informed counterparty can pick off all weekend. With the flag set, the
+  // settlement circuit refuses static-midpoint matching and demands explicit
+  // limit-price overlap between the two counterparties instead — they must
+  // agree with each other, not with a dead quote.
+  //
+  // `expiry` is enforced with `blockTimeLt`, so an attestation cannot be
+  // replayed after its window even if the signature is still valid.
+  export struct PriceAttestation {
+    assetId: Bytes<32>;
+    midpoint: Uint<64>;
+    epochNo: Uint<64>;
+    marketClosed: Boolean;
+    bandBps: Uint<16>;
+    expiry: Uint<64>;
+  }
+
+  // The signed message. `pure`, so the attestor service computes exactly these
+  // four field elements via `pureCircuits.priceDigest` rather than
+  // reimplementing the hash in TypeScript — the one way to guarantee the
+  // signer and the verifier never drift apart.
+  export pure circuit priceDigest(a: PriceAttestation): Vector<4, Field> {
+    return [
+      transientHash<[Bytes<12>, Bytes<32>]>(["wicked:px:v1", a.assetId]),
+      a.midpoint as Field,
+      a.epochNo as Field,
+      transientHash<[Boolean, Uint<16>, Uint<64>]>([a.marketClosed, a.bandBps, a.expiry])
+    ];
+  }
+
+  // Fails the whole transaction unless the attestation is genuinely signed by
+  // `vk` and still fresh. Both checks matter: the signature stops forgery, the
+  // expiry stops replay of a real but stale price.
+  //
+  // `blockTimeLt` is a kernel operation that lands in the transcript, so the
+  // expiry has to be disclosed. That is harmless — an expiry timestamp says
+  // nothing about who is trading or in what size.
+  export circuit verifyPrice(
+    a: PriceAttestation,
+    sig: JubjubSchnorrSignature,
+    vk: JubjubPoint
+  ): [] {
+    assert(jubjubSchnorrVerify<4>(priceDigest(a), sig, vk),
+           "wicked: price attestation signature is invalid");
+    assert(blockTimeLt(disclose(a.expiry)),
+           "wicked: price attestation has expired");
+  }
+
+  // ------------------------------------------------------------------
+  // Compliance credential
+  // ------------------------------------------------------------------
+
+  // What the KYC/KYB issuer signs after off-chain verification and sanctions
+  // screening (TRM / Chainalysis).
+  //
+  // WHY THERE IS NO `jurisdictionCode` CHECK IN THE CIRCUIT. The obvious
+  // design — put the jurisdiction in the credential and have the contract
+  // check it against a restricted set on the ledger — is a privacy bug. Any
+  // `Set.member` or `Map.lookup` on the ledger requires disclosing the key, so
+  // checking the jurisdiction in-circuit would publish each trader's
+  // jurisdiction on chain. For a venue whose entire proposition is that
+  // nothing is observable, that is unacceptable.
+  //
+  // Instead the licensed issuer — which already knows the restricted set, and
+  // which is the party legally accountable for the determination — folds the
+  // decision into a single `venueEligible` bit and signs it. The circuit
+  // asserts the bit. The jurisdiction stays in the credential for the
+  // auditor's benefit and is never disclosed on chain.
+  //
+  // `policyVersion` lets the contract demand a minimum screening policy
+  // without identifying anyone: the contract's minimum is public, the holder's
+  // version is proven greater or equal inside the proof.
+  export struct Credential {
+    accountTag: Bytes<32>;
+    tier: Uint<8>;
+    policyVersion: Uint<16>;
+    venueEligible: Boolean;
+    expiry: Uint<64>;
+  }
+
+  export pure circuit credentialDigest(c: Credential): Vector<4, Field> {
+    return [
+      transientHash<[Bytes<14>, Bytes<32>]>(["wicked:cred:v1", c.accountTag]),
+      transientHash<[Uint<8>, Uint<16>, Boolean]>([c.tier, c.policyVersion, c.venueEligible]),
+      c.expiry as Field,
+      c.tier as Field
+    ];
+  }
+
+  // Full eligibility check. Four independent gates, each of which must pass:
+  //
+  //   1. The credential is genuinely signed by the registered issuer key.
+  //   2. The issuer determined this holder may use the venue.
+  //   3. The credential has not expired.
+  //   4. The holder is in the issuer's CURRENT eligibility tree.
+  //
+  // Gate 4 is the revocation path, and it is why a signature alone is not
+  // enough. Screening is continuous: an account that becomes sanctioned on a
+  // Tuesday must be excluded on Tuesday, not whenever its credential happens
+  // to expire. The issuer republishes an eligibility root, the admin posts it,
+  // and a dropped account can no longer produce a valid path.
+  //
+  // This is an ALLOW-LIST membership proof, deliberately, not a sanctions-list
+  // NON-membership proof. Proving absence from a plain Merkle tree is not
+  // possible — it needs a sorted or indexed tree and a far heavier circuit —
+  // and the two formulations are equivalent in effect, because the issuer
+  // computes the allow-list by subtracting the sanctions list from the
+  // screened set. Membership is cheap, sound, and operationally better.
+  //
+  // `tier` is returned rather than asserted, so each call site can impose its
+  // own minimum (a block desk may require a higher tier than a deposit). The
+  // recomputed eligibility root is returned with it, for the contract to check
+  // against its live tree.
+  export circuit verifyCredential(
+    c: Credential,
+    sig: JubjubSchnorrSignature,
+    vk: JubjubPoint,
+    path: MerkleTreePath<20, Bytes<32>>,
+    minPolicyVersion: Uint<16>
+  ): [Uint<8>, MerkleTreeDigest] {
+    assert(jubjubSchnorrVerify<4>(credentialDigest(c), sig, vk),
+           "wicked: credential signature is invalid");
+    assert(c.venueEligible,
+           "wicked: issuer has not marked this account eligible for the venue");
+    assert(blockTimeLt(disclose(c.expiry)),
+           "wicked: credential has expired");
+    assert(c.policyVersion >= minPolicyVersion,
+           "wicked: credential predates the required screening policy");
+    assert(path.leaf == c.accountTag,
+           "wicked: eligibility path is for a different account");
+    // The caller checks this root against the live eligibility tree. A module
+    // cannot reach the contract's ledger, so the root comes back out instead.
+    return [c.tier, merkleTreePathRoot<20, Bytes<32>>(path)];
+  }
+}
