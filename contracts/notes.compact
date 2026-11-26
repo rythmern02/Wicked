@@ -1,0 +1,164 @@
+// Wicked — note commitments, nullifiers, and settlement intent digests.
+//
+// This module is the cryptographic core of the vault. It has no ledger state
+// of its own; wicked.compact imports it with `prefix Notes_`.
+//
+// ---------------------------------------------------------------------------
+// THE DESIGN PROBLEM THIS MODULE SOLVES
+// ---------------------------------------------------------------------------
+// Settling Alice against Bob needs facts about both their private states, but
+// each secret lives on a different machine and whoever generates a proof sees
+// every witness value in the clear. Wicked's answer is that the *matcher*
+// proves the settlement while holding neither party's spending key.
+//
+// That only works if the circuit can verify a note is being spent exactly once
+// WITHOUT the owner's secret key. The usual construction — nullifier =
+// PRF_sk(commitment) — forces the owner to be the prover, which is precisely
+// what we cannot have here.
+//
+// So Wicked keys the nullifier off the note's blinding factor `r` instead:
+//
+//     commitment = persistentCommit(["wicked:note:v1", asset, amount, owner], r)
+//     nullifier  = persistentHash(["wicked:nf:v1", commitment, r])
+//
+// `r` pins the nullifier, and the *binding* property of the commitment pins
+// `r`. So for a given commitment there is exactly one nullifier any prover can
+// produce, and a trader cannot forge a second one to double-spend their own
+// note. The circuit recomputes both, so neither is taken on trust.
+//
+// Revealing `r` for an INPUT note costs nothing: the matcher already learns
+// that note's contents from the revealed order, and the note dies in this same
+// transaction. Authority to spend does NOT come from knowing `r` — it comes
+// from a Jubjub Schnorr signature over the intent digest, under the key whose
+// `ownerTag` is sealed inside the commitment. Knowing `r` lets you *read* a
+// note; only the spending key lets you *move* it.
+//
+// ---------------------------------------------------------------------------
+// DOMAIN SEPARATION
+// ---------------------------------------------------------------------------
+// Every derivation below carries a distinct, versioned domain tag, and no
+// commitment shares a domain with its nullifier. The byte lengths in the type
+// annotations are the exact UTF-8 lengths of those tags; the compiler checks
+// them, so a typo in a tag is a compile error rather than a silent collision.
+
+module notes {
+  import CompactStandardLibrary;
+
+  // produce the same tag, and the tag reveals nothing about the key.
+  //
+  // `pure`, so the compiler also emits a TypeScript version. The SDK calls it
+  // to derive exactly the tag the circuit derives — no reimplementation, so no
+  // chance of the two drifting apart.
+  export pure circuit ownerTag(vkX: Field, vkY: Field): Bytes<32> {
+    return persistentHash<[Bytes<15>, Field, Field]>(
+      ["wicked:owner:v1", vkX, vkY]
+    );
+  }
+
+  // A shielded position note. `persistentCommit` (SHA-256) rather than the
+  // transient variant because this value is written to the ledger and must
+  // survive a protocol upgrade unchanged.
+  //
+  // `r` MUST be fresh, uniformly random, and never reused across notes:
+  // reusing it across different values links the commitments.
+  export pure circuit noteCommitment(
+    assetId: Bytes<32>,
+    amount: Uint<64>,
+    owner: Bytes<32>,
+    r: Bytes<32>
+  ): Bytes<32> {
+    return persistentCommit<[Bytes<14>, Bytes<32>, Uint<64>, Bytes<32>]>(
+      ["wicked:note:v1", assetId, amount, owner],
+      r
+    );
+  }
+
+  // The spend marker. Deterministic in (commitment, r), so the circuit can
+  // recompute it and a second nullifier for the same note is impossible.
+  //
+  // Note the domain tag differs from noteCommitment's: a commitment can never
+  // be mistaken for a nullifier, nor collide with one.
+  export pure circuit nullifierOf(commitment: Bytes<32>, r: Bytes<32>): Bytes<32> {
+    return persistentHash<[Bytes<12>, Bytes<32>, Bytes<32>]>(
+      ["wicked:nf:v1", commitment, r]
+    );
+  }
+
+  // The message a trader signs to authorize one side of a settlement.
+  //
+  // It binds, in one signature: which note is destroyed (`nul`), what replaces
+  // it (`proceeds`, `change`), at what price, in which epoch, and against which
+  // order (`orderCommitment`). Change any one of those and the signature fails.
+  //
+  // `epochNo` makes the intent single-use in practice and the nullifier makes
+  // it single-use absolutely: an intent replayed in a later epoch fails the
+  // epoch check, and one replayed in the same epoch fails because its
+  // nullifier is already in `spent`.
+  //
+  // Four field elements, because jubjubSchnorrVerify takes Vector<N, Field>
+  // and four is enough to carry six values once the 32-byte ones are folded.
+  // `transientHash` is correct here and `persistentHash` would be wasteful:
+  // this digest is recomputed on both sides at signing and verification time
+  // and is never stored, so upgrade stability is irrelevant and the
+  // circuit-native hash is far cheaper.
+  //
+  // `pure`, so `pureCircuits.intentDigest` in the SDK produces byte-identical
+  // field elements to the circuit. The signer and the verifier cannot drift.
+  export pure circuit intentDigest(
+    orderCommitment: Bytes<32>,
+    nul: Bytes<32>,
+    proceeds: Bytes<32>,
+    change: Bytes<32>,
+    price: Uint<64>,
+    epochNo: Uint<64>
+  ): Vector<4, Field> {
+    return [
+      transientHash<[Bytes<16>, Bytes<32>]>(["wicked:intent:v1", orderCommitment]),
+      transientHash<[Bytes<32>, Bytes<32>]>([nul, proceeds]),
+      transientHash<[Bytes<32>, Uint<64>]>([change, price]),
+      epochNo as Field
+    ];
+  }
+
+  // A sealed order. Salted, because the fields are low-entropy: an unsalted
+  // hash of (side, asset, lots, limitPrice) is brute-forceable in milliseconds,
+  // which would defeat the entire sealed-bid phase.
+  export pure circuit orderCommitment(
+    side: Uint<8>,
+    assetId: Bytes<32>,
+    lots: Uint<64>,
+    limitPrice: Uint<64>,
+    expiry: Uint<64>,
+    owner: Bytes<32>,
+    salt: Bytes<32>
+  ): Bytes<32> {
+    return persistentCommit<[Bytes<15>, Uint<8>, Bytes<32>, Uint<64>, Uint<64>, Uint<64>, Bytes<32>]>(
+      ["wicked:order:v1", side, assetId, lots, limitPrice, expiry, owner],
+      salt
+    );
+  }
+
+  // The message an owner signs to authorise a withdrawal.
+  //
+  // Withdrawal MUST be signature-gated, and the reason is specific: the
+  // matcher legitimately learns the blinding factor `r` of every output note
+  // it helps create. If knowing `r` were sufficient to move a note, the
+  // matcher could drain its own users. It is not. Spending authority comes
+  // only from the key whose `ownerTag` is sealed in the commitment.
+  //
+  // Binding the recipient stops a man-in-the-middle from redirecting a
+  // withdrawal; binding `epochNo` and the nullifier stops replay.
+  export pure circuit withdrawDigest(
+    nul: Bytes<32>,
+    recipient: Bytes<32>,
+    amount: Uint<64>,
+    epochNo: Uint<64>
+  ): Vector<4, Field> {
+    return [
+      transientHash<[Bytes<14>, Bytes<32>]>(["wicked:wdrw:v1", nul]),
+      transientHash<[Bytes<32>, Uint<64>]>([recipient, amount]),
+      amount as Field,
+      epochNo as Field
+    ];
+  }
+}
