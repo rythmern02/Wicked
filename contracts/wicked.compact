@@ -492,3 +492,151 @@ export circuit advanceEpoch(): [] {
 // it, a valid credential would be a generic venue pass: whoever held one could
 // present it alongside ANY note, and a matcher could settle on behalf of
 // accounts that were never screened. Requiring the credential's accountTag to
+// equal the note's ownerTag means a note can only move while the key that owns
+// it is itself eligible.
+//
+// So the issuer binds a credential to a trading key by setting
+// `accountTag = Notes_ownerTag(vkX, vkY)` for that key.
+circuit requireEligible(
+  c: Attest_Credential,
+  sig: JubjubSchnorrSignature,
+  path: MerkleTreePath<20, Bytes<32>>,
+  expectedTag: Bytes<32>
+): Uint<8> {
+  const [tier, root] = Attest_verifyCredential(c, sig, issuerVk, path, minPolicyVersion);
+  assert(disclose(c.accountTag) == disclose(expectedTag),
+         "wicked: credential is not bound to this account");
+  // The recomputed root must be one this tree has actually held. A revoked
+  // account's path no longer roots here, so its credential stops working the
+  // moment the admin revokes it.
+  assert(eligibility.checkRoot(disclose(root)),
+         "wicked: account is not in the current eligibility set");
+  return tier;
+}
+
+// ---------------------------------------------------------------------------
+// Vault: deposit and withdrawal — the only places a coin ever moves
+// ---------------------------------------------------------------------------
+
+// `coin` is NOT a wallet coin. It describes a NEW coin this transaction
+// creates for the contract; the wallet balances it from whichever of its coins
+// it selects and takes change under fresh nonces. The SDK builds it with a
+// uniformly random nonce. That is what makes it safe to store the coin
+// publicly in `vault` — its nonce appears in no commitment but the contract's.
+export circuit deposit(
+  assetId: Bytes<32>,
+  coin: ShieldedCoinInfo,
+  owner: Bytes<32>,
+  r: Bytes<32>
+): Bytes<32> {
+  requireRunning();
+  requireEligible(callerCredential(), callerCredentialSig(), callerEligibilityPath(), owner);
+
+  assert(assets.member(disclose(assetId)), "wicked: unknown asset");
+  const cfg = assets.lookup(disclose(assetId));
+  assert(cfg.active, "wicked: asset is not active");
+  assert(coin.color == cfg.color, "wicked: coin colour does not match the asset");
+  assert(disclose(coin.value) > 0, "wicked: deposit must be positive");
+  assert(disclose(coin.value) < 18446744073709551616,
+         "wicked: deposit exceeds the maximum note amount");
+
+  // A coin with the same nonce and a different value is a DIFFERENT coin, so
+  // Zswap would accept it and `insertCoin` would overwrite the entry, stranding
+  // the coin already there forever.
+  assert(!vault.member(disclose(coin.nonce)), "wicked: vault nonce collision");
+
+  receiveShielded(disclose(coin));
+
+  const amount = disclose(coin.value) as Uint<64>;
+  const commitment = Notes_noteCommitment(disclose(assetId), amount, disclose(owner), r);
+  notes.insert(commitment);
+
+  vault.insertCoin(
+    disclose(coin.nonce),
+    disclose(coin),
+    right<ZswapCoinPublicKey, ContractAddress>(kernel.self())
+  );
+
+  return commitment;
+}
+
+// Burns a note and pays a real shielded coin out to a fresh, unlinked address.
+//
+// Signature-gated, necessarily: the matcher legitimately learns the blinding
+// factor of every output note it helps create, so if `r` alone could move a
+// note the matcher could drain its own users.
+export circuit withdraw(
+  assetId: Bytes<32>,
+  amount: Uint<64>,
+  owner: Bytes<32>,
+  vkX: Field,
+  vkY: Field,
+  r: Bytes<32>,
+  vaultKey: Bytes<32>,
+  recipient: ZswapCoinPublicKey
+): [] {
+  requireRunning();
+  requireEligible(callerCredential(), callerCredentialSig(), callerEligibilityPath(), owner);
+
+  assert(assets.member(disclose(assetId)), "wicked: unknown asset");
+  const cfg = assets.lookup(disclose(assetId));
+  assert(amount > 0, "wicked: withdrawal must be positive");
+  assert(recipient.bytes != default<Bytes<32>>,
+         "wicked: refusing to withdraw to the zero key, which burns the coin");
+
+  // 1. The owner tag must be the one derived from the presented key, so the
+  //    signature below actually authorises THIS note.
+  assert(Notes_ownerTag(disclose(vkX), disclose(vkY)) == disclose(owner),
+         "wicked: owner tag does not match the presented key");
+
+  // 2. Re-derive the commitment. This pins `r`, which in turn pins the
+  //    nullifier — a second nullifier for this note is impossible.
+  const commitment = Notes_noteCommitment(disclose(assetId), disclose(amount), disclose(owner), r);
+  const nul = Notes_nullifierOf(commitment, r);
+
+  // 3. The note must actually be in the tree. `checkRoot` on the historic
+  //    variant accepts any past root, so a slightly stale proof still verifies.
+  const path = withdrawNotePath();
+  assert(path.leaf == commitment, "wicked: note path is for a different commitment");
+  assert(notes.checkRoot(disclose(merkleTreePathRoot<20, Bytes<32>>(path))),
+         "wicked: note is not in the commitment tree");
+
+  // 4. The owner authorised this exact withdrawal.
+  assert(jubjubSchnorrVerify<4>(
+           Notes_withdrawDigest(nul, disclose(recipient.bytes), disclose(amount), epochNo),
+           withdrawSig(),
+           constructJubjubPoint(disclose(vkX), disclose(vkY))
+         ),
+         "wicked: withdrawal is not authorised by the note owner");
+
+  // 5. Spend once, ever.
+  assert(!spent.member(disclose(nul)), "wicked: note has already been spent");
+  spent.insert(disclose(nul));
+
+  // 6. Pay out of a contract-held coin and keep the change.
+  assert(vault.member(disclose(vaultKey)), "wicked: unknown vault coin");
+  const vaultCoin = vault.lookup(disclose(vaultKey));
+  assert(vaultCoin.color == cfg.color, "wicked: vault coin colour does not match the asset");
+  assert(disclose(amount) as Uint<128> <= vaultCoin.value,
+         "wicked: vault coin is too small for this withdrawal");
+
+  const sendResult = sendShielded(
+    vaultCoin,
+    left<ZswapCoinPublicKey, ContractAddress>(disclose(recipient)),
+    disclose(amount) as Uint<128>
+  );
+
+  vault.remove(disclose(vaultKey));
+  if (sendResult.change.is_some) {
+    // Persisting the change is mandatory. Drop it and the remainder is
+    // stranded in the contract forever with no way to reach it.
+    vault.insertCoin(
+      sendResult.change.value.nonce,
+      sendResult.change.value,
+      right<ZswapCoinPublicKey, ContractAddress>(kernel.self())
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Tier 1: the midpoint batch auction
