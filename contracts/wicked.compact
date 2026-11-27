@@ -321,3 +321,174 @@ constructor(
 export pure circuit adminTag(sk: Bytes<32>): Bytes<32> {
   return persistentHash<[Bytes<15>, Bytes<32>]>(["wicked:admin:v1", sk]);
 }
+
+circuit requireAdmin(): [] {
+  assert(adminTag(localSecretKey()) == admin, "wicked: caller is not the admin");
+}
+
+// One link of an account's versioned trade-record journal chain. Domain-separated from every
+// other derivation so a journal head can never be mistaken for a commitment or
+// a nullifier. `pure`, so the auditor recomputes the chain with exactly this
+// function via `pureCircuits.journalStep`.
+export pure circuit journalStep(prevHead: Bytes<32>, record: Bytes<32>): Bytes<32> {
+  return persistentHash<[Bytes<17>, Bytes<32>, Bytes<32>]>(
+    ["wicked:journal:v2", prevHead, record]
+  );
+}
+
+// Blind the economic record with a one-way derivative of note randomness.
+// Public nullifiers and candidate note commitments cannot blind a record:
+// otherwise an observer could enumerate plausible sizes/prices/commitments.
+export pure circuit tradeRecordDigest(
+  nul: Bytes<32>, commitment: Bytes<32>, asset: Bytes<32>, epoch: Uint<64>,
+  side: Uint<8>, lots: Uint<64>, price: Uint<64>, auditSalt: Field
+): Bytes<32> {
+  return persistentHash<[Bytes<15>, Bytes<32>, Bytes<32>, Bytes<32>, Uint<64>, Uint<8>, Uint<64>, Uint<64>, Field]>(
+    ["wicked:trade:v1", nul, commitment, asset, epoch, side, lots, price, auditSalt]);
+}
+
+circuit requireRunning(): [] {
+  assert(!paused, "wicked: contract is paused");
+}
+
+// ---------------------------------------------------------------------------
+// Governance
+// ---------------------------------------------------------------------------
+
+// A single admin entry point.
+//
+// WHY ONE CIRCUIT AND NOT NINE. Every exported circuit puts a verifier key
+// into the deploy transaction, and ledger 9 rejects a transaction past a hard
+// size limit — a deploy carrying sixteen verifier keys is refused outright
+// with "Transaction would exhaust the block limits", and there is no
+// workaround short of a runtime upgrade. Nine separate governance circuits is
+// nine verifier keys bought for nine rarely-used operations.
+//
+// Folding them into one dispatch costs a few unused parameters per call and
+// buys back most of the deploy budget for the circuits that actually carry the
+// protocol. The parameters are circuit arguments, so nothing extra is
+// published, and each branch keeps its own assertions: the consolidation
+// changes how the admin surface is reached, never what it checks.
+export enum GovAction {
+  RegisterAsset,
+  AdmitAccount,
+  RevokeAccount,
+  SetAssetActive,
+  SetMinPolicyVersion,
+  RotateOracleKey,
+  RotateIssuerKey,
+  RotateAdmin,
+  SetFeeBps,
+  SetPaused,
+  SetTreasuryOwner
+}
+
+export circuit govern(
+  action: GovAction,
+  b32a: Bytes<32>,
+  b32b: Bytes<32>,
+  num: Uint<64>,
+  x: Field,
+  y: Field,
+  flag: Boolean
+): [] {
+  requireAdmin();
+
+  // Which governance action was taken is public either way — the ledger write
+  // it performs gives it away — so disclose it once here rather than at every
+  // comparison below.
+  const act = disclose(action);
+
+  if (act == GovAction.RegisterAsset) {
+    assert(!assets.member(disclose(b32a)), "wicked: asset is already registered");
+    assert(num > 0, "wicked: lot size must be positive");
+    assets.insert(
+      disclose(b32a),
+      AssetConfig { color: disclose(b32b), lotSize: disclose(num), active: true }
+    );
+
+  } else if (act == GovAction.AdmitAccount) {
+    assert(b32a != default<Bytes<32>>, "wicked: refusing to admit the zero tag");
+    assert(!eligibleTags.member(disclose(b32a)), "wicked: account is already admitted");
+    assert(eligibilityNext < 1048576, "wicked: eligibility tree is full");
+    eligibility.insert(disclose(b32a));
+    eligibleTags.insert(disclose(b32a));
+    eligibilityByIndex.insert(eligibilityNext as Uint<64>, disclose(b32a));
+    eligibilityNext += 1;
+
+  } else if (act == GovAction.RevokeAccount) {
+    // Burn every historic root with the removal. Without this the revoked
+    // account could still prove membership against a root from before the
+    // revocation, which would make revocation decorative. The cost is that
+    // credential proofs in flight at this instant must be rebuilt — the
+    // correct trade for a compliance gate.
+    assert(eligibilityByIndex.member(disclose(num)), "wicked: unknown eligibility index");
+    eligibleTags.remove(eligibilityByIndex.lookup(disclose(num)));
+    eligibilityByIndex.remove(disclose(num));
+    eligibility.insertIndexDefault(disclose(num));
+    eligibility.resetHistory();
+
+  } else if (act == GovAction.SetAssetActive) {
+    assert(assets.member(disclose(b32a)), "wicked: unknown asset");
+    const cfg = assets.lookup(disclose(b32a));
+    assets.insert(
+      disclose(b32a),
+      AssetConfig { color: cfg.color, lotSize: cfg.lotSize, active: disclose(flag) }
+    );
+
+  } else if (act == GovAction.SetMinPolicyVersion) {
+    assert(num < 65536, "wicked: policy version out of range");
+    minPolicyVersion = disclose(num) as Uint<16>;
+
+  } else if (act == GovAction.RotateOracleKey) {
+    oracleVk = constructJubjubPoint(disclose(x), disclose(y));
+
+  } else if (act == GovAction.RotateIssuerKey) {
+    issuerVk = constructJubjubPoint(disclose(x), disclose(y));
+
+  } else if (act == GovAction.RotateAdmin) {
+    assert(b32a != default<Bytes<32>>, "wicked: refusing to rotate admin to the zero tag");
+    admin = disclose(b32a);
+
+  } else if (act == GovAction.SetFeeBps) {
+    assert(num <= 500, "wicked: fee rate may not exceed 500 bps");
+    feeBps = disclose(num) as Uint<16>;
+
+  } else if (act == GovAction.SetTreasuryOwner) {
+    assert(b32a != default<Bytes<32>>, "wicked: treasury owner must not be zero");
+    treasuryOwner = disclose(b32a);
+  } else {
+    paused = disclose(flag);
+  }
+}
+
+// Rolls the batch auction forward. Verifying the attestation here means an
+// epoch can only advance against a genuinely signed, unexpired price, so the
+// epoch counter itself is evidence the oracle was live.
+export circuit advanceEpoch(): [] {
+  requireAdmin();
+  requireRunning();
+  const att = priceAttestation();
+  Attest_verifyPrice(att, priceAttestationSig(), oracleVk);
+  assert(att.epochNo == epochNo + 1, "wicked: epoch attestation must name the next epoch");
+  assert(att.midpoint > 0, "wicked: attested midpoint must be positive");
+  assert(assets.member(disclose(att.assetId)), "wicked: unknown asset");
+  assert(assets.lookup(disclose(att.assetId)).active, "wicked: asset is not active");
+  epochPriceCommitment = disclose(Notes_epochPriceCommitment(
+    att.assetId, att.midpoint, att.epochNo, priceBindingSalt()));
+  orders.resetToDefault();
+  orderAuthorities.resetToDefault();
+  epochNo += 1;
+}
+
+// ---------------------------------------------------------------------------
+// Compliance
+// ---------------------------------------------------------------------------
+
+// Every value-moving circuit passes through here. Returns the accreditation
+// tier so a call site can impose its own minimum. Nothing about the credential
+// — not the jurisdiction, not the tier, not the account tag — is disclosed.
+// `expectedTag` is what binds a credential to the key it authorises. Without
+// it, a valid credential would be a generic venue pass: whoever held one could
+// present it alongside ANY note, and a matcher could settle on behalf of
+// accounts that were never screened. Requiring the credential's accountTag to
