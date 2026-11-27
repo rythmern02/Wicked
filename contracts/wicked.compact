@@ -1,0 +1,249 @@
+// Wicked — zero-knowledge institutional equity dark pool and
+// selective-disclosure vault on Midnight.
+//
+//                        "Move size in silence."
+//
+// ===========================================================================
+// THE ONE IDEA
+// ===========================================================================
+// Real value lives in native Midnight shielded coins (Zswap), which the
+// contract holds. Positions live as note commitments in a Merkle tree, which
+// the contract tracks. Coins move ONLY at the perimeter — on deposit and on
+// withdrawal. A trade moves no coin at all: it burns two notes and mints five (including the treasury fee note).
+//
+// That is the whole product. Because trading is pure internal netting:
+//
+//   * there is no value flow for an observer to size, time or attribute —
+//     not even a shielded transfer;
+//   * there is zero price impact, because the price is exogenous and attested,
+//     not discovered by a curve;
+//   * protocol TVL is $0 on day one, because netting needs no inventory.
+//
+// The only on-chain evidence that a trade happened is two fresh nullifiers and
+// five fresh commitments, which look exactly like any other notes.
+//
+// ===========================================================================
+// WHAT IS PUBLIC, STATED PLAINLY
+// ===========================================================================
+// Compiling and passing tests prove nothing about privacy, so here is the
+// honest ledger-level truth, and `test/sim/privacy.sim.test.ts` asserts it.
+//
+// PRIVATE — never reaches the ledger in any form:
+//   order side, size, limit price; note amounts, owners and blinding factors;
+//   credentials, jurisdiction, accreditation tier, any PII; trader identity;
+//   which notes a settlement consumed; the executed price of any single trade.
+//
+// PUBLIC — unavoidably, and by design:
+//   note commitments and nullifiers (opaque hashes); the Merkle root; the
+//   epoch counter; registered asset configs; the oracle, issuer and admin
+//   keys; the fee rate; treasury owner; which circuit was
+//   called, because the indexer exposes every entry point.
+//
+// PUBLIC and worth naming out loud: the contract's shielded coin holdings.
+// Any contract that custodies Zswap coins has visible holdings, so DEPOSIT and
+// WITHDRAWAL amounts are observable at the perimeter. This is a property of
+// the chain, not a flaw we can engineer away, and pretending otherwise would
+// be dishonest. It is also the least sensitive thing about an institution:
+// what matters is positions, orders and trades, all of which stay dark.
+// Clients mitigate the rest by depositing in standardised clip sizes, which
+// makes the deposit stream close to indistinguishable.
+//
+// ===========================================================================
+pragma language_version 0.28;
+import CompactStandardLibrary;
+
+import "notes" prefix Notes_;
+import "attest" prefix Attest_;
+import "rfq" prefix Rfq_;
+
+// Re-exported so the generated TypeScript carries these types: witnesses
+// return them and the SDK constructs them.
+export { Attest_PriceAttestation, Attest_Credential };
+export { Rfq_Terms, Rfq_Request, Rfq_Quote, Rfq_requestCommitment, Rfq_quoteDigest };
+
+// Re-exported at the top level so the compiler emits TypeScript versions in
+// `pureCircuits`. This is how the SDK, the matcher and the attestor service
+// compute byte-identical commitments, nullifiers and signing digests instead
+// of reimplementing the hashes in TypeScript and silently drifting apart.
+export {
+  Notes_ownerTag,
+  Notes_noteCommitment,
+  Notes_nullifierOf,
+  Notes_orderCommitment,
+  Notes_intentDigest,
+  Notes_withdrawDigest,
+  Notes_cancellationAuthority,
+  Notes_cancelDigest,
+  Notes_epochPriceCommitment,
+  Notes_auditSalt,
+  Attest_priceDigest,
+  Attest_credentialDigest
+};
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+// Side of an order. A plain Uint<8> rather than an enum because it is folded
+// into a commitment preimage, where a stable numeric encoding is what matters.
+//   0 = SELL the equity for the quote asset
+//   1 = BUY  the equity with the quote asset
+export struct Sides { sell: Uint<8>; buy: Uint<8>; }
+
+export struct AssetConfig {
+  // The Zswap token colour this asset settles in.
+  color: Bytes<32>;
+  // Smallest tradable unit, in the asset's minor units. All-or-nothing
+  // settlement means every order is a whole number of these.
+  lotSize: Uint<64>;
+  active: Boolean;
+}
+
+// One side of a settlement, as the matcher assembles it from a trader's signed
+// intent. Every field here is a circuit argument, so none of it is published —
+// the indexer sees that `settleMatch` was called and nothing else.
+//
+// Everything in this struct is attacker-controlled from the circuit's point of
+// view. Not one field is trusted: the order fields are checked against the
+// sealed order commitment, the note fields against the commitment and the
+// Merkle root, and the whole thing against the trader's signature.
+export struct Leg {
+  // --- the revealed order, re-checked against its sealed commitment ---
+  side: Uint<8>;
+  lots: Uint<32>;
+  limitPrice: Uint<64>;
+  orderExpiry: Uint<64>;
+  orderSalt: Bytes<32>;
+
+  // --- identity ---
+  owner: Bytes<32>;   // Notes_ownerTag(vkX, vkY)
+  vkX: Field;
+  vkY: Field;
+
+  // --- the note being consumed ---
+  inAmount: Uint<64>;
+  inR: Bytes<32>;
+
+  // --- blinding factors for the two output notes ---
+  proceedsR: Bytes<32>;
+  changeR: Bytes<32>;
+}
+
+export struct OrderOpening {
+  side: Uint<8>;
+  assetId: Bytes<32>;
+  lots: Uint<64>;
+  limitPrice: Uint<64>;
+  expiry: Uint<64>;
+  salt: Bytes<32>;
+}
+
+// ---------------------------------------------------------------------------
+// Public ledger state
+// ---------------------------------------------------------------------------
+
+// HISTORIC, not plain, and this is load-bearing. Traders prove concurrently;
+// a plain MerkleTree would invalidate every in-flight proof but one each time
+// a note is inserted. `HistoricMerkleTree.checkRoot` accepts any PAST root, so
+// a proof built a few blocks ago still verifies. Depth 20 holds 1,048,576
+// notes, which keeps the in-circuit path cost to 20 levels.
+export ledger notes: HistoricMerkleTree<20, Bytes<32>>;
+
+// Spent note markers. Append-only and unbounded, exactly as in every shielded
+// protocol: a nullifier that could be retired is a note that could be spent
+// twice, so this set can never be pruned. Growth is linear in trades, and each
+// entry is 32 opaque bytes.
+export ledger spent: Set<Bytes<32>>;
+
+// Sealed order commitments for the live epoch: commitment -> epoch submitted.
+// THIS is the state that is bounded: entries are removed as they settle and
+// swept when the epoch rolls, so the map tracks live interest, not history.
+export ledger orders: Map<Bytes<32>, Uint<64>>;
+export ledger orderAuthorities: Map<Bytes<32>, Bytes<32>>;
+export ledger epochPriceCommitment: Bytes<32>;
+
+// Shielded coins the contract custodies, keyed by coin nonce.
+//
+// Publishing these nonces is safe ONLY because every coin here was created
+// fresh for the contract with a uniformly random nonce — never copied from a
+// wallet coin. The SDK enforces this (`freshDepositCoin`). Copying a wallet
+// coin's nonce would hand the funding wallet's linkage to anyone who knows
+// that coin, and re-noncing it on the way in does not undo the damage.
+export ledger vault: Map<Bytes<32>, QualifiedShieldedCoinInfo>;
+
+export ledger assets: Map<Bytes<32>, AssetConfig>;
+
+// The quote asset every pair settles against (USDG).
+export ledger quoteAsset: Bytes<32>;
+
+// Fee receipts are ordinary blinded notes owned by this treasury tag.
+// No public running total reveals the difference between consecutive trades.
+export ledger treasuryOwner: Bytes<32>;
+
+// Per-account audit journal heads: ownerTag -> head of a hash chain over every
+// nullifier that account has spent.
+//
+// THIS IS WHAT MAKES THE COMPLETENESS PROOF WORK. An institution exporting a
+// trade log for an audit could otherwise simply omit the trades it dislikes.
+// Each settlement folds the spent nullifier into the account's chain, so the
+// auditor recomputes the chain from the disclosed log and compares it with the
+// head on chain. Drop one trade and the heads disagree; the omission is
+// detected, not merely discouraged.
+//
+// PRIVACY COST, stated rather than buried: because the key is the account's
+// own tag, an observer can see THAT a given account settled, and when. They
+// learn nothing else — not the asset, not the side, not the size, not the
+// price. Both journal tags update together, revealing the pseudonymous pair.
+// For a venue where every participant is already
+// KYC'd into a public allow-list, that is a small disclosure to buy a
+// regulator-grade completeness guarantee. Breaking the timing link too needs a
+// per-epoch pseudonym derived from a secret journal key, which in turn needs a
+// mandatory per-epoch update so an account cannot evade the journal by simply
+// never writing to it. That is a v1.1 change, not a v1 one.
+export ledger journalHeads: Map<Bytes<32>, Bytes<32>>;
+
+export ledger epochNo: Counter;
+
+// Rotatable trust anchors. None of these is `sealed`: a key that cannot be
+// rotated is a key whose compromise is terminal.
+export ledger oracleVk: JubjubPoint;
+export ledger issuerVk: JubjubPoint;
+// The issuer's live allow-list of eligible account tags, held on chain so the
+// admin can admit and revoke in one transaction and so the TypeScript side
+// gets `pathForLeaf` for free from the generated ledger.
+//
+// HISTORIC, with an explicit `resetHistory()` on revocation, and the pair is
+// the point. A plain MerkleTree would invalidate every in-flight credential
+// proof each time an account is admitted — unusable. A historic tree alone
+// would keep accepting old roots, so a revoked account could still prove
+// membership against yesterday's root — unsafe. Historic for admissions, then
+// `resetHistory()` on revocation to burn every prior root, gives both:
+// admissions never disturb anyone, and a revocation takes effect immediately.
+//
+// TRADE-OFF, stated rather than hidden: the set of eligible account tags is
+// public, so an observer learns how many institutions are admitted and can
+// test a guessed tag. The tags are high-entropy hashes, so guessing is not
+// practical, and no tag reveals a jurisdiction, a tier or an identity. The
+// alternative — an off-chain tree whose root alone is published — is a later
+// optimisation and buys only set-size privacy.
+export ledger eligibility: HistoricMerkleTree<20, Bytes<32>>;
+// A tag may have exactly one live leaf. Otherwise revoking one duplicate
+// would leave another valid path for the same account.
+export ledger eligibleTags: Set<Bytes<32>>;
+export ledger eligibilityByIndex: Map<Uint<64>, Bytes<32>>;
+export ledger eligibilityNext: Counter;
+export ledger minPolicyVersion: Uint<16>;
+export ledger admin: Bytes<32>;
+
+export ledger feeBps: Uint<16>;
+export ledger paused: Boolean;
+
+// ---------------------------------------------------------------------------
+// Witnesses
+//
+// DANGER, and the single most important rule in this file: a witness is a
+// callback the DApp supplies. Any DApp may supply any implementation. Every
+// value below is an UNTRUSTED, PROVER-CHOSEN input, and every one of them is
+// either verified against a signature, re-derived from a commitment, or
+// proven against a Merkle root before it is used for anything.
+// ---------------------------------------------------------------------------
