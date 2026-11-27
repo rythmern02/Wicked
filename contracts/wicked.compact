@@ -685,3 +685,119 @@ export circuit cancelOrder(orderCommitment: Bytes<32>, vkX: Field, vkY: Field): 
 // ---------------------------------------------------------------------------
 
 // Witness-assisted division, constrained so only the honest answer passes.
+//
+// `fee = floor(numerator / 10000)`. The prover supplies (q, rem); the circuit
+// checks `q * 10000 + rem == numerator` and `rem < 10000`. Those two together
+// make the decomposition unique, so a prover cannot shade the fee. Typing
+// `rem` as Uint<16> and bounding it is what forces the check to hold over the
+// integers rather than modulo the field prime — an unconstrained remainder
+// would let a prover solve for any quotient they liked.
+circuit feeSplit(numerator: Uint<80>): Uint<64> {
+  const [q, rem] = feeQuotient(numerator);
+  const qd = disclose(q);
+  const remd = disclose(rem);
+  assert(remd < 10000, "wicked: fee remainder out of range");
+  assert((qd as Uint<80>) * 10000 + (remd as Uint<80>) == numerator,
+         "wicked: fee quotient is incorrect");
+  return qd;
+}
+
+// Verifies one side of a settlement end to end and returns its nullifier.
+//
+// Factored as a single-leg circuit ON PURPOSE. Ledger 9's
+// `kernel.claimContractCall` can bind two independently-proven calls into one
+// atomic transaction against a shared communication commitment, which would
+// let Alice and Bob each prove their own half and remove the matcher's
+// visibility entirely. That phase-2 path is a refactor of this function, not a
+// rewrite of the protocol.
+circuit verifyLeg(
+  which: Uint<8>,
+  leg: Leg,
+  assetId: Bytes<32>,
+  giveAsset: Bytes<32>,
+  giveAmount: Uint<64>,
+  takeAsset: Bytes<32>,
+  takeAmount: Uint<64>,
+  price: Uint<64>
+): Bytes<32> {
+  // --- compliance, bound to THIS note's owner ---
+  requireEligible(legCredential(which), legCredentialSig(which), legEligibilityPath(which),
+                  leg.owner);
+
+  // --- identity: the tag must come from the presented key ---
+  assert(Notes_ownerTag(disclose(leg.vkX), disclose(leg.vkY)) == disclose(leg.owner),
+         "wicked: owner tag does not match the presented key");
+
+  // --- the revealed order must open the sealed commitment ---
+  const orderCommitment = Notes_orderCommitment(
+    disclose(leg.side),
+    disclose(assetId),
+    disclose(leg.lots) as Uint<64>,
+    disclose(leg.limitPrice),
+    disclose(leg.orderExpiry),
+    disclose(leg.owner),
+    leg.orderSalt
+  );
+  assert(orders.member(orderCommitment), "wicked: order is not live");
+  assert(orders.lookup(orderCommitment) == epochNo, "wicked: order belongs to another epoch");
+  assert(blockTimeLt(disclose(leg.orderExpiry)), "wicked: order has expired");
+
+  // --- the note being consumed ---
+  const commitment = Notes_noteCommitment(
+    disclose(giveAsset), disclose(leg.inAmount), disclose(leg.owner), leg.inR
+  );
+  const nul = Notes_nullifierOf(commitment, leg.inR);
+
+  const path = legNotePath(which);
+  assert(path.leaf == commitment, "wicked: note path is for a different commitment");
+  assert(notes.checkRoot(disclose(merkleTreePathRoot<20, Bytes<32>>(path))),
+         "wicked: note is not in the commitment tree");
+  assert(leg.inAmount >= giveAmount, "wicked: note does not cover the amount given");
+
+  // --- outputs, with amounts the CIRCUIT computes, not the prover ---
+  // This is what enforces conservation of value. The trader chooses the
+  // blinding factors; the circuit chooses the amounts.
+  const proceeds = Notes_noteCommitment(
+    disclose(takeAsset), disclose(takeAmount), disclose(leg.owner), leg.proceedsR
+  );
+  const change = Notes_noteCommitment(
+    disclose(giveAsset), disclose(leg.inAmount - giveAmount), disclose(leg.owner), leg.changeR
+  );
+
+  // --- the trader authorised exactly this settlement ---
+  assert(jubjubSchnorrVerify<4>(
+           Notes_intentDigest(orderCommitment, nul, proceeds, change, disclose(price), epochNo),
+           legIntentSig(which),
+           constructJubjubPoint(disclose(leg.vkX), disclose(leg.vkY))
+         ),
+         "wicked: settlement is not authorised by this trader");
+
+  // --- spend once, ever ---
+  assert(!spent.member(disclose(nul)), "wicked: note has already been spent");
+  spent.insert(disclose(nul));
+
+  notes.insert(proceeds);
+  notes.insert(change);
+
+  // --- fold this spend into the account's audit journal ---
+  const prevHead = journalHeads.member(disclose(leg.owner))
+    ? journalHeads.lookup(disclose(leg.owner))
+    : default<Bytes<32>>;
+  journalHeads.insert(disclose(leg.owner), disclose(journalStep(prevHead,
+    tradeRecordDigest(nul, commitment, assetId, epochNo, leg.side, leg.lots as Uint<64>, price, Notes_auditSalt(leg.inR)))));
+
+  return disclose(nul);
+}
+
+// Settles one seller against one buyer, atomically, at the attested midpoint.
+//
+// PAIRWISE, not N-way, and that is a hard design constraint rather than a
+// simplification: Compact unrolls every loop at compile time, so an N-way
+// batch would put N copies of this body in the circuit. Pairwise settlement
+// keeps proving cost CONSTANT no matter how deep the book gets. The batch
+// auction itself lives off-chain in the matcher; the chain settles pairs.
+//
+// ALL-OR-NOTHING in whole lots. Partial fills would force every trader to
+// pre-authorise a combinatorial set of output notes at signing time, for a
+// flexibility block desks do not want — they already trade in clips. Deleting
+// the requirement deletes the complexity.
