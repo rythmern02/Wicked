@@ -247,3 +247,77 @@ export ledger paused: Boolean;
 // either verified against a signature, re-derived from a commitment, or
 // proven against a Merkle root before it is used for anything.
 // ---------------------------------------------------------------------------
+
+// The caller's own 32-byte secret. Identity is derived from it in-circuit;
+// `ownPublicKey()` is deliberately never used for authentication, because it
+// returns a prover-claimed value with no cryptographic binding to the signer.
+witness localSecretKey(): Bytes<32>;
+
+// `which`: 0 = seller leg, 1 = buyer leg.
+witness legIntentSig(which: Uint<8>): JubjubSchnorrSignature;
+witness legNotePath(which: Uint<8>): MerkleTreePath<20, Bytes<32>>;
+witness legCredential(which: Uint<8>): Attest_Credential;
+witness legCredentialSig(which: Uint<8>): JubjubSchnorrSignature;
+witness legEligibilityPath(which: Uint<8>): MerkleTreePath<20, Bytes<32>>;
+
+// Witness-assisted division. Division is cheap off-chain and expensive
+// in-circuit, so the prover supplies the quotient and remainder and the
+// circuit only CHECKS them. `feeSplit` below constrains the pair so tightly
+// that only the honest answer satisfies it.
+witness feeQuotient(numerator: Uint<80>): [Uint<64>, Uint<16>];
+
+witness priceAttestation(): Attest_PriceAttestation;
+witness priceAttestationSig(): JubjubSchnorrSignature;
+witness priceBindingSalt(): Bytes<32>;
+witness cancelSignature(): JubjubSchnorrSignature;
+witness cancelOrderSalt(): Bytes<32>;
+witness treasuryBlinding(): Bytes<32>;
+witness submittedOrder(): OrderOpening;
+
+// The caller's own compliance credential, used by every single-party circuit
+// (deposit, withdraw, submitOrder). Settlement uses the per-leg witnesses
+// above instead, because the matcher presents both traders' credentials.
+witness callerCredential(): Attest_Credential;
+witness callerCredentialSig(): JubjubSchnorrSignature;
+witness callerEligibilityPath(): MerkleTreePath<20, Bytes<32>>;
+
+// Owner authorisation for a withdrawal.
+witness withdrawSig(): JubjubSchnorrSignature;
+witness withdrawNotePath(): MerkleTreePath<20, Bytes<32>>;
+
+// ---------------------------------------------------------------------------
+// Constructor
+// ---------------------------------------------------------------------------
+
+constructor(
+  oracleVkX: Field,
+  oracleVkY: Field,
+  issuerVkX: Field,
+  issuerVkY: Field,
+  quote: Bytes<32>,
+  initialFeeBps: Uint<16>,
+  initialPolicyVersion: Uint<16>,
+  initialTreasuryOwner: Bytes<32>
+) {
+  assert(initialFeeBps <= 500, "wicked: fee rate may not exceed 500 bps");
+  assert(initialTreasuryOwner != default<Bytes<32>>, "wicked: treasury owner must not be zero");
+  treasuryOwner = disclose(initialTreasuryOwner);
+  admin = disclose(adminTag(localSecretKey()));
+  oracleVk = constructJubjubPoint(disclose(oracleVkX), disclose(oracleVkY));
+  issuerVk = constructJubjubPoint(disclose(issuerVkX), disclose(issuerVkY));
+  quoteAsset = disclose(quote);
+  feeBps = disclose(initialFeeBps);
+  minPolicyVersion = disclose(initialPolicyVersion);
+  paused = false;
+}
+
+// ---------------------------------------------------------------------------
+// Identity helpers
+// ---------------------------------------------------------------------------
+
+// The admin's on-chain identity. Domain-separated from every other derivation
+// in the protocol so the same secret can never be replayed across roles.
+// `pure`, so the SDK derives the identical tag off-chain.
+export pure circuit adminTag(sk: Bytes<32>): Bytes<32> {
+  return persistentHash<[Bytes<15>, Bytes<32>]>(["wicked:admin:v1", sk]);
+}
