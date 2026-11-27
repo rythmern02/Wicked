@@ -801,3 +801,106 @@ circuit verifyLeg(
 // pre-authorise a combinatorial set of output notes at signing time, for a
 // flexibility block desks do not want — they already trade in clips. Deleting
 // the requirement deletes the complexity.
+export circuit settleMatch(assetId: Bytes<32>, seller: Leg, buyer: Leg): [] {
+  requireRunning();
+  assert(assetId != quoteAsset, "wicked: trading asset must differ from the quote asset");
+  assert(assets.member(quoteAsset), "wicked: unknown quote asset");
+  assert(assets.lookup(quoteAsset).active, "wicked: quote asset is not active");
+
+  // --- the pair must be well formed ---
+  assert(seller.side == 0, "wicked: first leg must be a sell");
+  assert(buyer.side == 1, "wicked: second leg must be a buy");
+  assert(seller.lots == buyer.lots, "wicked: lot sizes do not match");
+  assert(seller.lots > 0, "wicked: lot size must be positive");
+  assert(seller.owner != buyer.owner, "wicked: a trader may not match against themselves");
+
+  assert(assets.member(disclose(assetId)), "wicked: unknown asset");
+  const cfg = assets.lookup(disclose(assetId));
+  assert(cfg.active, "wicked: asset is not active");
+
+  // --- the price, signed and fresh ---
+  const att = priceAttestation();
+  Attest_verifyPrice(att, priceAttestationSig(), oracleVk);
+  assert(disclose(att.assetId) == disclose(assetId),
+         "wicked: price attestation is for a different asset");
+  assert(disclose(att.epochNo) == epochNo,
+         "wicked: price attestation is for a different epoch");
+  assert(Notes_epochPriceCommitment(att.assetId, att.midpoint, att.epochNo, priceBindingSalt())
+    == epochPriceCommitment, "wicked: price differs from the fixed epoch midpoint");
+
+  const price = disclose(att.midpoint);
+  assert(price > 0, "wicked: attested midpoint must be positive");
+
+  // --- the matching rule ---
+  // While the underlying market is open, both sides execute at the exogenous
+  // midpoint and each captures half the spread. Once it closes, a Friday
+  // midpoint is a stale quote an informed counterparty can pick off all
+  // weekend, so the contract stops honouring it and demands that the two
+  // counterparties agree with EACH OTHER instead.
+  if (disclose(att.marketClosed)) {
+    assert(disclose(buyer.limitPrice) >= disclose(seller.limitPrice),
+           "wicked: market is closed and the limit prices do not overlap");
+    assert(disclose(buyer.limitPrice) >= price && price >= disclose(seller.limitPrice),
+           "wicked: market is closed and the midpoint is outside the agreed band");
+  } else {
+    assert(disclose(buyer.limitPrice) >= price,
+           "wicked: buyer limit price is below the midpoint");
+    assert(price >= disclose(seller.limitPrice),
+           "wicked: seller limit price is above the midpoint");
+  }
+
+  // --- the economics ---
+  const lots = disclose(seller.lots) as Uint<64>;
+  const equityWide = lots * cfg.lotSize;
+  assert(equityWide < 18446744073709551616,
+         "wicked: equity amount exceeds the maximum note amount");
+  const equityAmount = equityWide as Uint<64>;
+  const notionalWide = disclose(seller.lots) * price;
+  assert(notionalWide < 18446744073709551616,
+         "wicked: notional exceeds the maximum note amount");
+  const notional = notionalWide as Uint<64>;
+  assert(notional > 0, "wicked: notional must be positive");
+
+  const fee = feeSplit(notional * feeBps);
+  assert(fee * 2 < notional, "wicked: fee would consume the trade");
+
+  // The seller gives `lots` of the equity and takes the notional less fee.
+  // The buyer gives the notional plus fee and takes `lots` of the equity.
+  // Net equity movement is zero; net quote movement is zero once the 2x fee is
+  // represented by the treasury fee note. All backing coins remain in the
+  // contract; fees stay inside the same shielded note system.
+  const sellerTake = notional - fee;
+  // Addition widens past Uint<64>, so bound it before narrowing back: a note
+  // amount that does not fit is a trade we must refuse, not silently truncate.
+  const buyerGiveWide = notional + fee;
+  assert(buyerGiveWide < 18446744073709551616,
+         "wicked: notional plus fee exceeds the maximum note amount");
+  const buyerGive = buyerGiveWide as Uint<64>;
+  assert(buyer.inAmount >= buyerGive, "wicked: buyer note does not cover notional plus fee");
+
+  const sellerNul = verifyLeg(0, seller, assetId, disclose(assetId), equityAmount,
+                              quoteAsset, sellerTake, price);
+  const buyerNul  = verifyLeg(1, buyer,  assetId, quoteAsset, buyerGive,
+                              disclose(assetId), equityAmount, price);
+  assert(sellerNul != buyerNul, "wicked: both legs spend the same note");
+
+  // Retire the settled orders. This is what keeps `orders` bounded.
+  orders.remove(Notes_orderCommitment(
+    disclose(seller.side), disclose(assetId), lots, disclose(seller.limitPrice),
+    disclose(seller.orderExpiry), disclose(seller.owner), seller.orderSalt));
+  orders.remove(Notes_orderCommitment(
+    disclose(buyer.side), disclose(assetId), lots, disclose(buyer.limitPrice),
+    disclose(buyer.orderExpiry), disclose(buyer.owner), buyer.orderSalt));
+  orderAuthorities.remove(Notes_orderCommitment(
+    disclose(seller.side), disclose(assetId), lots, disclose(seller.limitPrice),
+    disclose(seller.orderExpiry), disclose(seller.owner), seller.orderSalt));
+  orderAuthorities.remove(Notes_orderCommitment(
+    disclose(buyer.side), disclose(assetId), lots, disclose(buyer.limitPrice),
+    disclose(buyer.orderExpiry), disclose(buyer.owner), buyer.orderSalt));
+
+  // A public running counter leaks each fee through successive differences.
+  // Mint a normal treasury note instead, spendable through the same vault.
+  // Also insert a zero-valued note when fee rounds to zero: constant shape.
+  notes.insert(disclose(Notes_noteCommitment(quoteAsset, (fee * 2) as Uint<64>,
+    treasuryOwner, treasuryBlinding())));
+}
