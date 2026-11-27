@@ -640,3 +640,48 @@ export circuit withdraw(
 
 // ---------------------------------------------------------------------------
 // Tier 1: the midpoint batch auction
+// ---------------------------------------------------------------------------
+
+// Phase A. A salted commitment and nothing else. Sealed until the reveal
+// deadline, which is what stops the matcher — or anyone reading the chain —
+// from trading ahead of the book within an epoch.
+export circuit submitOrder(orderCommitment: Bytes<32>): [] {
+  requireRunning();
+  // Open the commitment privately and bind its cancellation authority to the
+  // admitted account. Copying a public commitment cannot reserve it for a
+  // different account. Settlement still requires the note owner's signature.
+  const selfTag = callerCredential().accountTag;
+  requireEligible(callerCredential(), callerCredentialSig(), callerEligibilityPath(), selfTag);
+  const order = submittedOrder();
+  assert(order.side == 0 || order.side == 1, "wicked: invalid order side");
+  assert(order.lots > 0 && order.lots < 4294967296, "wicked: order lots out of range");
+  assert(order.limitPrice > 0, "wicked: order price must be positive");
+  assert(blockTimeLt(disclose(order.expiry)), "wicked: order has expired");
+  assert(Notes_orderCommitment(order.side, order.assetId, order.lots, order.limitPrice,
+    order.expiry, selfTag, order.salt) == orderCommitment,
+    "wicked: order commitment is not bound to the submitting account");
+  assert(!orders.member(disclose(orderCommitment)), "wicked: order already submitted");
+  orders.insert(disclose(orderCommitment), epochNo);
+  orderAuthorities.insert(disclose(orderCommitment),
+    disclose(Notes_cancellationAuthority(orderCommitment, selfTag, order.salt)));
+}
+
+// Lets a trader retire unmatched interest and keeps `orders` bounded.
+export circuit cancelOrder(orderCommitment: Bytes<32>, vkX: Field, vkY: Field): [] {
+  // Cancellation remains available during a pause and after credential expiry.
+  // It moves no value and needs ownership, rather than renewed eligibility.
+  assert(orders.member(disclose(orderCommitment)), "wicked: unknown order");
+  const owner = Notes_ownerTag(vkX, vkY);
+  assert(orderAuthorities.lookup(disclose(orderCommitment)) ==
+    Notes_cancellationAuthority(orderCommitment, owner, cancelOrderSalt()), "wicked: cancellation key does not own the order");
+  assert(jubjubSchnorrVerify<4>(Notes_cancelDigest(orderCommitment, epochNo),
+    cancelSignature(), constructJubjubPoint(vkX, vkY)), "wicked: cancellation is not authorised");
+  orders.remove(disclose(orderCommitment));
+  orderAuthorities.remove(disclose(orderCommitment));
+}
+
+// ---------------------------------------------------------------------------
+// Settlement — the core of the protocol
+// ---------------------------------------------------------------------------
+
+// Witness-assisted division, constrained so only the honest answer passes.
