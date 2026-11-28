@@ -220,3 +220,106 @@ const isComplete = (progress: unknown): boolean => {
 };
 
 /** Waits until all three sub-wallets have caught up to the chain tip. */
+export async function syncWallet(
+  logger: Logger,
+  wallet: WalletFacade,
+  timeout = 300_000,
+): Promise<FacadeState> {
+  logger.info('wicked: syncing wallet');
+  let emissions = 0;
+  return Rx.firstValueFrom(
+    wallet.state().pipe(
+      Rx.tap(() => emissions++),
+      Rx.filter(
+        (s: FacadeState) =>
+          isComplete(s.shielded.progress) &&
+          isComplete(s.unshielded.progress) &&
+          isComplete(s.dust.progress),
+      ),
+      Rx.tap(() => logger.info(`wicked: wallet synced after ${emissions} updates`)),
+      Rx.timeout({
+        each: timeout,
+        with: () =>
+          Rx.throwError(
+            () => new Error(`wicked: wallet sync timed out after ${timeout}ms (${emissions} updates)`),
+          ),
+      }),
+    ),
+  );
+}
+
+/**
+ * Waits for spendable DUST.
+ *
+ * A synced wallet is not a funded one: a wallet can sit at chain tip with no
+ * capacity to pay a fee. DUST is what pays fees on Midnight, and it accrues
+ * from registered NIGHT over time, so a devnet that has just started has NIGHT
+ * at genesis but no DUST until blocks have passed.
+ */
+export async function waitForDust(
+  logger: Logger,
+  wallet: WalletFacade,
+  timeout = 300_000,
+): Promise<bigint> {
+  logger.info('wicked: waiting for spendable DUST');
+  const state = await Rx.firstValueFrom(
+    wallet.state().pipe(
+      Rx.filter((s: FacadeState) => s.dust.balance(new Date()) > 0n),
+      Rx.timeout({
+        each: timeout,
+        with: () =>
+          Rx.throwError(
+            () =>
+              new Error(
+                `wicked: no spendable DUST after ${timeout}ms. On a devnet, let the chain ` +
+                  'produce a few blocks. On a public network, fund the wallet and register ' +
+                  'its NIGHT for DUST generation.',
+              ),
+          ),
+      }),
+    ),
+  );
+  const balance = state.dust.balance(new Date());
+  logger.info(`wicked: DUST balance ${balance}`);
+  return balance;
+}
+
+/** The wallet's spendable shielded balance of one token colour. */
+export async function shieldedBalance(
+  wallet: WalletFacade,
+  colorHex: string,
+): Promise<bigint> {
+  const state = await Rx.firstValueFrom(wallet.state());
+  return state.shielded.balances[colorHex] ?? 0n;
+}
+
+/**
+ * Polls until the wallet can actually spend `amount` of a colour.
+ *
+ * A transaction is accepted before it is on chain and indexed, so a coin
+ * minted to a wallet shows up some seconds later. Spending it before then
+ * fails with `InsufficientFunds`, which says nothing about the real cause.
+ */
+export async function waitForShieldedBalance(
+  logger: Logger,
+  wallet: WalletFacade,
+  colorHex: string,
+  atLeast: bigint,
+  timeoutMs = 300_000,
+): Promise<bigint> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const balance = await shieldedBalance(wallet, colorHex);
+    if (balance >= atLeast) {
+      logger.info(`wicked: shielded balance ${balance} of ${colorHex.slice(0, 12)}…`);
+      return balance;
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `wicked: shielded balance of ${colorHex.slice(0, 12)}… is ${balance}, not ${atLeast}, ` +
+          `after ${Math.round(timeoutMs / 1000)}s`,
+      );
+    }
+    await new Promise((r) => setTimeout(r, 2_000));
+  }
+}
