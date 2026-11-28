@@ -212,3 +212,43 @@ export const openRecord = async (
 // Completeness
 // ---------------------------------------------------------------------------
 
+export const EMPTY_JOURNAL_HEAD = new Uint8Array(32);
+
+/** Replays a sequence of spent nullifiers through the contract's own chain step. */
+export const tradeRecordDigest = (record: TradeRecord): Uint8Array => pureCircuits.tradeRecordDigest(
+  record.nullifier, record.commitment, record.assetId, record.epochNo,
+  record.side, record.lots, record.price, record.auditSalt,
+);
+
+export const replayJournal = (
+  records: TradeRecord[],
+  from: Uint8Array = EMPTY_JOURNAL_HEAD,
+): Uint8Array => records.reduce((head, record) => pureCircuits.journalStep(head, tradeRecordDigest(record)), from);
+
+export type CompletenessResult =
+  | { complete: true; head: Uint8Array }
+  | { complete: false; head: Uint8Array; expected: Uint8Array; reason: string };
+
+/**
+ * Checks a disclosed whole settlement-history log against an authenticated journal head.
+ * Deposits and withdrawals are not included in the current journal.
+ * This is a disclosed hash-chain verification, not a zero-knowledge range proof.
+ *
+ * `records` must be in settlement order — the chain is order-dependent, which
+ * is deliberate: reordering is as detectable as omitting.
+ */
+export const verifyCompleteness = (
+  records: TradeRecord[],
+  onChainHead: Uint8Array,
+): CompletenessResult => {
+  const head = replayJournal(records);
+  if (bytesEqual(head, onChainHead)) return { complete: true, head };
+  return {
+    complete: false,
+    head,
+    expected: onChainHead,
+    reason:
+      'The disclosed log does not reproduce the on-chain journal head. ' +
+      'At least one settlement is missing, altered, or out of order.',
+  };
+};
