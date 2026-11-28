@@ -155,3 +155,49 @@ export class OmnibusBundler {
 }
 
 /** A deterministic adapter for tests and local development. */
+export class MockAdapter implements SettlementAdapter {
+  readonly name = 'mock';
+  private readonly receipts = new Map<string, { fingerprint: string; receipt: Receipt }>();
+
+  constructor(
+    private readonly pricePerLot: bigint,
+    private readonly slippageBps: bigint = 0n,
+  ) {
+    if (pricePerLot <= 0n || slippageBps < 0n || slippageBps >= 10_000n) {
+      throw new Error('wicked: invalid mock venue price or slippage');
+    }
+  }
+
+  async quote(assetId: Uint8Array, lots: bigint): Promise<Quote> {
+    return { assetId, lots, pricePerLot: this.pricePerLot };
+  }
+
+  async route(bundle: OmnibusBundle): Promise<Receipt> {
+    if (bundle.netLots === 0n || bundle.assetId.length !== 32 || bundle.participants < 2 ||
+        !Number.isSafeInteger(bundle.releaseAt) || bundle.releaseAt > Date.now()) {
+      throw new Error('wicked: bundle is invalid or not released');
+    }
+    const fingerprint = JSON.stringify({ ...bundle, assetId: Array.from(bundle.assetId), netLots: bundle.netLots.toString() });
+    const previous = this.receipts.get(bundle.bundleId);
+    if (previous) {
+      if (previous.fingerprint !== fingerprint) throw new Error('wicked: bundle ID reused with different contents');
+      return { ...previous.receipt };
+    }
+    const magnitude = bundle.netLots < 0n ? -bundle.netLots : bundle.netLots;
+    const slip = (this.pricePerLot * this.slippageBps) / 10_000n;
+    const receipt = {
+      bundleId: bundle.bundleId,
+      filledLots: magnitude,
+      // Buying pays up, selling gets hit: the sign of the net flow decides.
+      averagePricePerLot: bundle.netLots > 0n ? this.pricePerLot + slip : this.pricePerLot - slip,
+    };
+    this.receipts.set(bundle.bundleId, { fingerprint, receipt });
+    return { ...receipt };
+  }
+
+  async confirm(receipt: Receipt): Promise<boolean> {
+    const issued = this.receipts.get(receipt.bundleId)?.receipt;
+    return issued !== undefined && issued.filledLots === receipt.filledLots &&
+      issued.averagePricePerLot === receipt.averagePricePerLot;
+  }
+}
