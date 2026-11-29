@@ -655,3 +655,99 @@ describe('vault guards', () => {
   });
 });
 
+describe('governance guards', () => {
+  it('rejects governance from anyone but the admin', async () => {
+    const venue = await deployVenue();
+    const mallory = createAccount();
+
+    venue.sim.privateState = createWickedPrivateState(mallory.localSecret);
+    await expectRejects(
+      () => venue.sim.call('govern', ...govern.setFeeBps(1n)),
+      'caller is not the admin',
+    );
+    await expectRejects(
+      () => venue.sim.call('govern', ...govern.admitAccount(mallory.ownerTag)),
+      'caller is not the admin',
+    );
+    await expectRejects(
+      () => venue.sim.call('govern', ...govern.setPaused(true)),
+      'caller is not the admin',
+    );
+  });
+
+  it('refuses a fee rate above the hard cap, even from the admin', async () => {
+    const venue = await deployVenue();
+    venue.sim.privateState = createWickedPrivateState(venue.admin.localSecret);
+    await expectRejects(
+      () => venue.sim.call('govern', ...govern.setFeeBps(501n)),
+      'may not exceed 500 bps',
+    );
+    await venue.sim.call('govern', ...govern.setFeeBps(500n));
+    expect(venue.sim.ledger().feeBps).toBe(500n);
+  });
+
+  it('stops every value-moving circuit when paused', async () => {
+    const venue = await deployVenue();
+    const alice = createAccount();
+    const cred = await onboard(venue, alice);
+
+    venue.sim.privateState = createWickedPrivateState(venue.admin.localSecret);
+    await venue.sim.call('govern', ...govern.setPaused(true));
+
+    const note = createNote(EQUITY, 100n, alice.ownerTag);
+    venue.sim.privateState = createWickedPrivateState(alice.localSecret, {
+      caller: { ...cred, eligibilityPath: eligibilityPath(venue, alice.ownerTag) },
+    });
+    await expectRejects(
+      () =>
+        venue.sim.call(
+          'deposit',
+          EQUITY,
+          freshDepositCoin(EQUITY_COLOR, 100n),
+          alice.ownerTag,
+          note.r,
+        ),
+      'contract is paused',
+    );
+
+    const order = createOrder({
+      side: SELL,
+      assetId: EQUITY,
+      lots: 1n,
+      limitPrice: 1n,
+      expiry: venue.farFuture,
+      owner: alice.ownerTag,
+    });
+    await expectRejects(
+      () => venue.sim.call('submitOrder', order.commitment),
+      'contract is paused',
+    );
+  });
+
+  it('rotates the admin and locks out the previous one', async () => {
+    const venue = await deployVenue();
+    const next = createAccount();
+    const { adminTagOf } = await import('../../packages/sdk/src/index.js');
+
+    venue.sim.privateState = createWickedPrivateState(venue.admin.localSecret);
+    await venue.sim.call('govern', ...govern.rotateAdmin(adminTagOf(next.localSecret)));
+
+    await expectRejects(
+      () => venue.sim.call('govern', ...govern.setFeeBps(7n)),
+      'caller is not the admin',
+    );
+
+    venue.sim.privateState = createWickedPrivateState(next.localSecret);
+    await venue.sim.call('govern', ...govern.setFeeBps(7n));
+    expect(venue.sim.ledger().feeBps).toBe(7n);
+  });
+
+  it('refuses to rotate the admin to the zero tag, which would brick the venue', async () => {
+    const venue = await deployVenue();
+    venue.sim.privateState = createWickedPrivateState(venue.admin.localSecret);
+    await expectRejects(
+      () => venue.sim.call('govern', ...govern.rotateAdmin(new Uint8Array(32))),
+      'zero tag',
+    );
+  });
+});
