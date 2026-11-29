@@ -423,3 +423,235 @@ describe('matching guards', () => {
   });
 });
 
+describe('settlement integrity guards', () => {
+  it('rejects a forged settlement authorisation', async () => {
+    const venue = await deployVenue();
+    const epoch = await runEpoch(venue, OPEN);
+
+    // Mallory signs the seller's intent with her own key.
+    const mallory = createAccount();
+    const { signIntent, nullifierOf } = await import('../../packages/sdk/src/index.js');
+    const forged = signIntent(mallory, {
+      orderCommitment: epoch.sellOrder.commitment,
+      nullifier: nullifierOf(epoch.aliceNote),
+      proceeds: epoch.aliceLeg.proceedsNote.commitment,
+      change: epoch.aliceLeg.changeNote.commitment,
+      price: epoch.price,
+      epochNo: epoch.epochNo,
+    });
+
+    await expectRejects(
+      () =>
+        settleWith(venue, epoch, (s) => {
+          s.sellerSecrets = {
+            ...(s.sellerSecrets as object),
+            intentSig: forged,
+          };
+        }),
+      'not authorised by this trader',
+    );
+  });
+
+  it('rejects the same settlement replayed, at the order gate', async () => {
+    const venue = await deployVenue();
+    const epoch = await runEpoch(venue, OPEN);
+    await settle(venue, epoch);
+
+    // Defence in depth: settlement retires both orders, so a straight replay
+    // is stopped by the order gate before it ever reaches the nullifier set.
+    await expectRejects(() => settle(venue, epoch), 'order is not live');
+  });
+
+  it('rejects a double-spend even when the order is live again', async () => {
+    const venue = await deployVenue();
+    const epoch = await runEpoch(venue, OPEN);
+    await settle(venue, epoch);
+
+    // Put both orders back on the book so the order gate passes, which
+    // isolates the guard that actually matters in a shielded protocol: the
+    // note was consumed, and no amount of re-authorisation brings it back.
+    const resubmit = async (
+      account: { localSecret: Uint8Array; ownerTag: Uint8Array },
+      cred: Awaited<ReturnType<typeof onboard>>,
+      order: typeof epoch.sellOrder,
+    ) => {
+      venue.sim.privateState = createWickedPrivateState(account.localSecret, {
+        caller: { ...cred, eligibilityPath: eligibilityPath(venue, account.ownerTag) },
+        order,
+      });
+      await venue.sim.call('submitOrder', order.commitment);
+    };
+    await resubmit(epoch.alice, epoch.aliceCred, epoch.sellOrder);
+    await resubmit(epoch.bob, epoch.bobCred, epoch.buyOrder);
+
+    expect(venue.sim.ledger().spent.member(epoch.aliceLeg.nullifier)).toBe(true);
+    await expectRejects(() => settle(venue, epoch), 'already been spent');
+  });
+
+  it('rejects a witness that lies about the protocol fee', async () => {
+    const venue = await deployVenue();
+    const epoch = await runEpoch(venue, OPEN);
+    const pair = epoch.pairs[0]!;
+    const attested = await attestCurrentEpoch(venue, { bid: epoch.price, ask: epoch.price });
+
+    // A dishonest client that returns a zero fee. The circuit constrains the
+    // (quotient, remainder) pair so tightly that only the honest answer
+    // satisfies it, so this cannot shade the fee — it can only fail.
+    const lying = new Contract({
+      ...witnesses,
+      feeQuotient: ({ privateState }) => [privateState, [0n, 0n]],
+    });
+    const { Sim } = await import('./harness.js');
+    void Sim;
+
+    venue.sim.privateState = createWickedPrivateState(new Uint8Array(32), {
+      legs: [pair.sellerSecrets, pair.buyerSecrets],
+      price: attested,
+    });
+    const original = (venue.sim as unknown as { contract: unknown }).contract;
+    (venue.sim as unknown as { contract: unknown }).contract = lying;
+    await expectRejects(
+      () => venue.sim.call('settleMatch', pair.assetId, pair.sellerLeg, pair.buyerLeg),
+      'fee quotient is incorrect',
+    );
+    (venue.sim as unknown as { contract: unknown }).contract = original;
+  });
+
+  it('rejects a settlement whose order was never submitted', async () => {
+    const venue = await deployVenue();
+    const epoch = await runEpoch(venue, OPEN);
+    const pair = epoch.pairs[0]!;
+    const attested = await attestCurrentEpoch(venue, { bid: epoch.price, ask: epoch.price });
+
+    venue.sim.privateState = createWickedPrivateState(new Uint8Array(32), {
+      legs: [pair.sellerSecrets, pair.buyerSecrets],
+      price: attested,
+    });
+    // A different salt means a different commitment, which is not in `orders`.
+    await expectRejects(
+      () =>
+        venue.sim.call('settleMatch', pair.assetId, { ...pair.sellerLeg, orderSalt: randomBytes32() }, pair.buyerLeg),
+      'order is not live',
+    );
+  });
+});
+
+describe('vault guards', () => {
+  it('rejects a deposit in the wrong token colour', async () => {
+    const venue = await deployVenue();
+    const alice = createAccount();
+    const cred = await onboard(venue, alice);
+    const note = createNote(EQUITY, 100n, alice.ownerTag);
+
+    venue.sim.privateState = createWickedPrivateState(alice.localSecret, {
+      caller: { ...cred, eligibilityPath: eligibilityPath(venue, alice.ownerTag) },
+    });
+    await expectRejects(
+      () =>
+        venue.sim.call(
+          'deposit',
+          EQUITY,
+          freshDepositCoin(QUOTE_COLOR, 100n),
+          alice.ownerTag,
+          note.r,
+        ),
+      'coin colour does not match',
+    );
+  });
+
+  it('rejects a deposit that would overwrite a vault entry', async () => {
+    const venue = await deployVenue();
+    const alice = createAccount();
+    const cred = await onboard(venue, alice);
+    const coin = freshDepositCoin(EQUITY_COLOR, 100n);
+    const note = createNote(EQUITY, 100n, alice.ownerTag);
+
+    const stage = () =>
+      void (venue.sim.privateState = createWickedPrivateState(alice.localSecret, {
+        caller: { ...cred, eligibilityPath: eligibilityPath(venue, alice.ownerTag) },
+      }));
+
+    stage();
+    await venue.sim.call('deposit', EQUITY, coin, alice.ownerTag, note.r);
+
+    // Same nonce, different value: a different coin to Zswap, but the same
+    // vault key — which would strand the coin already there.
+    stage();
+    await expectRejects(
+      () =>
+        venue.sim.call('deposit', EQUITY, { ...coin, value: 1n }, alice.ownerTag, randomBytes32()),
+      'vault nonce collision',
+    );
+  });
+
+  it('rejects a withdrawal the note owner did not sign', async () => {
+    const venue = await deployVenue();
+    const alice = createAccount();
+    const mallory = createAccount();
+    const cred = await onboard(venue, alice);
+    const note = await deposit(venue, alice, cred, EQUITY, EQUITY_COLOR, 100n);
+
+    const vaultKey = [...venue.sim.ledger().vault][0]?.[0];
+    if (!vaultKey) throw new Error('wicked(test): the vault is empty');
+    const recipient = { bytes: new Uint8Array(32).fill(9) };
+
+    // Mallory knows `r` — as a matcher legitimately would — and signs with her
+    // own key. Knowing `r` lets you read a note; only the spending key moves it.
+    venue.sim.privateState = createWickedPrivateState(alice.localSecret, {
+      caller: { ...cred, eligibilityPath: eligibilityPath(venue, alice.ownerTag) },
+      withdrawAuth: {
+        signature: signWithdrawal(mallory, note, recipient.bytes, venue.sim.ledger().epochNo),
+        notePath: notePath(venue, note.commitment),
+      },
+    });
+    await expectRejects(
+      () =>
+        venue.sim.call(
+          'withdraw',
+          EQUITY,
+          note.amount,
+          alice.ownerTag,
+          alice.spend.x,
+          alice.spend.y,
+          note.r,
+          vaultKey,
+          recipient,
+        ),
+      'not authorised by the note owner',
+    );
+  });
+
+  it('refuses to withdraw to the zero key, which would burn the coin', async () => {
+    const venue = await deployVenue();
+    const alice = createAccount();
+    const cred = await onboard(venue, alice);
+    const note = await deposit(venue, alice, cred, EQUITY, EQUITY_COLOR, 100n);
+    const vaultKey = [...venue.sim.ledger().vault][0]?.[0];
+    if (!vaultKey) throw new Error('wicked(test): the vault is empty');
+    const zero = { bytes: new Uint8Array(32) };
+
+    venue.sim.privateState = createWickedPrivateState(alice.localSecret, {
+      caller: { ...cred, eligibilityPath: eligibilityPath(venue, alice.ownerTag) },
+      withdrawAuth: {
+        signature: signWithdrawal(alice, note, zero.bytes, venue.sim.ledger().epochNo),
+        notePath: notePath(venue, note.commitment),
+      },
+    });
+    await expectRejects(
+      () =>
+        venue.sim.call(
+          'withdraw',
+          EQUITY,
+          note.amount,
+          alice.ownerTag,
+          alice.spend.x,
+          alice.spend.y,
+          note.r,
+          vaultKey,
+          zero,
+        ),
+      'zero key',
+    );
+  });
+});
+
