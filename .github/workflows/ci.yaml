@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  push: { branches: [main] }
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      # Pinned in toolchain.json. Never bump it for one contract: a version
+      # change is a repo-wide pass, because recompiling changes verifier keys.
+      - name: Install the Compact toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -LsSf \
+            https://github.com/midnightntwrk/compact/releases/latest/download/compact-installer.sh | sh
+          mkdir -p .tools
+          cp "$HOME/.local/bin/compact" .tools/compact
+          COMPILER=$(node -p "require('./toolchain.json').compact.compiler")
+          ./.tools/compact update "$COMPILER"
+
+      - run: npm ci
+
+      # --skip-zk output is enough for the simulator suites and takes seconds
+      # rather than minutes. The full build is a release step.
+      - run: npm run compile:fast
+
+      - run: npm run typecheck
+
+      - run: npm run test:sim
