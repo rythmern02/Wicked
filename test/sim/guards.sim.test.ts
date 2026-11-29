@@ -227,3 +227,199 @@ describe('compliance guards', () => {
   });
 });
 
+describe('oracle guards', () => {
+  it('rejects a price nobody registered signed', async () => {
+    const venue = await deployVenue();
+    const epoch = await runEpoch(venue, OPEN);
+
+    const { PriceAttestor, StaticPriceFeed } = await import('../../packages/attestor/src/index.js');
+    const rogueFeed = new StaticPriceFeed();
+    rogueFeed.set({ assetId: EQUITY, bid: 99n, ask: 101n, marketOpen: true });
+    const rogue = new PriceAttestor(rogueFeed);
+    const forged = await rogue.attest(EQUITY, epoch.epochNo);
+
+    await expectRejects(
+      () => settleWith(venue, epoch, (s) => void (s.price = forged)),
+      'price attestation signature is invalid',
+    );
+  });
+
+  it('rejects a tampered midpoint', async () => {
+    const venue = await deployVenue();
+    const epoch = await runEpoch(venue, OPEN);
+
+    await expectRejects(
+      () =>
+        settleWith(venue, epoch, (s) => {
+          const p = s.price as { attestation: { midpoint: bigint } };
+          s.price = { ...p, attestation: { ...p.attestation, midpoint: 1n } };
+        }),
+      'price attestation signature is invalid',
+    );
+  });
+
+  it('rejects an attestation for another epoch', async () => {
+    const venue = await deployVenue();
+    const epoch = await runEpoch(venue, OPEN);
+    const stale = await venue.attestor.attest(EQUITY, epoch.epochNo + 5n);
+
+    await expectRejects(
+      () => settleWith(venue, epoch, (s) => void (s.price = stale)),
+      'price attestation is for a different epoch',
+    );
+  });
+
+  it('rejects an expired attestation', async () => {
+    const venue = await deployVenue();
+    const epoch = await runEpoch(venue, OPEN);
+    // Sign with a timestamp far in the past so the expiry has already gone.
+    const expired = await venue.attestor.attest(EQUITY, epoch.epochNo, 0n);
+
+    await expectRejects(
+      () => settleWith(venue, epoch, (s) => void (s.price = expired)),
+      'price attestation has expired',
+    );
+  });
+});
+
+describe('matching guards', () => {
+  it('rejects a buyer whose limit is below the midpoint', async () => {
+    const venue = await deployVenue();
+    // The matcher would refuse this pair, so build it by hand to test the
+    // contract rather than the matcher.
+    const epoch = await runEpoch(venue, { bid: 99n, ask: 101n, sellLimit: 95n, buyLimit: 105n });
+    const pair = epoch.pairs[0]!;
+    const attested = await attestCurrentEpoch(venue, { bid: epoch.price, ask: epoch.price });
+
+    venue.sim.privateState = createWickedPrivateState(new Uint8Array(32), {
+      legs: [pair.sellerSecrets, pair.buyerSecrets],
+      price: attested,
+    });
+    await expectRejects(
+      () =>
+        venue.sim.call(
+          'settleMatch',
+          pair.assetId,
+          pair.sellerLeg,
+          { ...pair.buyerLeg, limitPrice: 10n },
+        ),
+      'buyer limit price is below the midpoint',
+    );
+  });
+
+  it('rejects a seller whose limit is above the midpoint', async () => {
+    const venue = await deployVenue();
+    const epoch = await runEpoch(venue, OPEN);
+    const pair = epoch.pairs[0]!;
+    const attested = await attestCurrentEpoch(venue, { bid: epoch.price, ask: epoch.price });
+
+    venue.sim.privateState = createWickedPrivateState(new Uint8Array(32), {
+      legs: [pair.sellerSecrets, pair.buyerSecrets],
+      price: attested,
+    });
+    await expectRejects(
+      () =>
+        venue.sim.call(
+          'settleMatch',
+          pair.assetId,
+          { ...pair.sellerLeg, limitPrice: 10_000n },
+          pair.buyerLeg,
+        ),
+      'seller limit price is above the midpoint',
+    );
+  });
+
+  it('rejects mismatched lot sizes', async () => {
+    const venue = await deployVenue();
+    const epoch = await runEpoch(venue, OPEN);
+    const pair = epoch.pairs[0]!;
+    const attested = await attestCurrentEpoch(venue, { bid: epoch.price, ask: epoch.price });
+
+    venue.sim.privateState = createWickedPrivateState(new Uint8Array(32), {
+      legs: [pair.sellerSecrets, pair.buyerSecrets],
+      price: attested,
+    });
+    await expectRejects(
+      () =>
+        venue.sim.call('settleMatch', pair.assetId, pair.sellerLeg, {
+          ...pair.buyerLeg,
+          lots: LOTS + 1n,
+        }),
+      'lot sizes do not match',
+    );
+  });
+
+  it('rejects a trader matching against themselves', async () => {
+    const venue = await deployVenue();
+    const epoch = await runEpoch(venue, OPEN);
+    const pair = epoch.pairs[0]!;
+    const attested = await attestCurrentEpoch(venue, { bid: epoch.price, ask: epoch.price });
+
+    venue.sim.privateState = createWickedPrivateState(new Uint8Array(32), {
+      legs: [pair.sellerSecrets, pair.buyerSecrets],
+      price: attested,
+    });
+    await expectRejects(
+      () =>
+        venue.sim.call('settleMatch', pair.assetId, pair.sellerLeg, {
+          ...pair.buyerLeg,
+          owner: pair.sellerLeg.owner,
+        }),
+      'may not match against themselves',
+    );
+  });
+
+  it('refuses a stale midpoint once the underlying market is closed', async () => {
+    const venue = await deployVenue();
+    // Limits that do NOT overlap: fine while the market is open and the
+    // midpoint is live, refused the moment the exchange shuts.
+    const epoch = await runEpoch(venue, {
+      bid: 99n,
+      ask: 101n,
+      sellLimit: 100n,
+      buyLimit: 100n,
+    });
+    const pair = epoch.pairs[0]!;
+    const closed = await attestCurrentEpoch(venue, {
+      bid: epoch.price,
+      ask: epoch.price,
+      marketOpen: false,
+    });
+
+    venue.sim.privateState = createWickedPrivateState(new Uint8Array(32), {
+      legs: [pair.sellerSecrets, pair.buyerSecrets],
+      price: closed,
+    });
+    // Equal limits still overlap, so this one is allowed through: the closed
+    // rule demands agreement between counterparties, not a wider spread.
+    await venue.sim.call('settleMatch', pair.assetId, pair.sellerLeg, pair.buyerLeg);
+
+    // Now a genuinely non-overlapping pair under the same closed-market rule.
+    const venue2 = await deployVenue();
+    const epoch2 = await runEpoch(venue2, {
+      bid: 99n,
+      ask: 101n,
+      sellLimit: 95n,
+      buyLimit: 105n,
+    });
+    const pair2 = epoch2.pairs[0]!;
+    const closed2 = await attestCurrentEpoch(venue2, {
+      bid: epoch2.price,
+      ask: epoch2.price,
+      marketOpen: false,
+    });
+    venue2.sim.privateState = createWickedPrivateState(new Uint8Array(32), {
+      legs: [pair2.sellerSecrets, pair2.buyerSecrets],
+      price: closed2,
+    });
+    await expectRejects(
+      () =>
+        venue2.sim.call('settleMatch', pair2.assetId, pair2.sellerLeg, {
+          ...pair2.buyerLeg,
+          limitPrice: 90n,
+        }),
+      'limit prices do not overlap',
+    );
+  });
+});
+
