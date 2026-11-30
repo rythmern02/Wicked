@@ -1,0 +1,527 @@
+{
+  "generatedAt": "2026-11-30T13:49:21.408Z",
+  "runtime": {
+    "node": "v24.22.3",
+    "platform": "darwin",
+    "arch": "arm64"
+  },
+  "meaning": "Artifact inventory, not a test result, audit sign-off, or mainnet approval.",
+  "sources": [
+    {
+      "path": ".gitignore",
+      "bytes": 119,
+      "sha256": "0b1f8dd775c22dadd2783a2ffbac27941cd991b766e48414a1b1a46d701f3bed"
+    },
+    {
+      "path": "README.md",
+      "bytes": 8371,
+      "sha256": "5d1b095d58cdf96ae0e4a2971d7c9608ee032b19f52d66dfb2a00c25273bb35e"
+    },
+    {
+      "path": "compose.yml",
+      "bytes": 2495,
+      "sha256": "02ea51a066d23679d60f262ed1f2b49328d59d59ad0d70e7a670344452fc968d"
+    },
+    {
+      "path": "contracts/attest.compact",
+      "bytes": 7609,
+      "sha256": "b170fe37016eb4655f5b69d4da1eee4dbe673cbfbc1a68328d383e0969977ac3"
+    },
+    {
+      "path": "contracts/index.ts",
+      "bytes": 2146,
+      "sha256": "a7790ea70f6991c81b73e92950ecbfdfbafc3eca22a464cdff540be595d2e839"
+    },
+    {
+      "path": "contracts/issuer-index.ts",
+      "bytes": 1100,
+      "sha256": "63ea2deb164721a9e64baabfb73a3625755c9e78e473063290d26710fae517b3"
+    },
+    {
+      "path": "contracts/notes.compact",
+      "bytes": 8876,
+      "sha256": "d4c20b1bf56e8bbf67e7ee5750ae9fde9ffd9ae7d7f9a8410e60e60e56b5e1cc"
+    },
+    {
+      "path": "contracts/rfq.compact",
+      "bytes": 1700,
+      "sha256": "425cb7372f13f8a1589fd45509b83e578b4820a4bbcac8b1425e6dc00ef8eac1"
+    },
+    {
+      "path": "contracts/rwaissuer.compact",
+      "bytes": 2447,
+      "sha256": "f58d8bf9467b46e17e500b2f5ee34e2243153c902dd3b94c3b07949917e7cfd7"
+    },
+    {
+      "path": "contracts/wicked.compact",
+      "bytes": 42115,
+      "sha256": "a9072eb69f7f1a864ff815abc62a7f272d5afa388c093c2e44f2a29ff8912175"
+    },
+    {
+      "path": "contracts/witnesses.ts",
+      "bytes": 6730,
+      "sha256": "8be4a30dfe58b77a9b94c39f1ef704b8bb8e2978c5a7c85ab48b34a4ea4e13bf"
+    },
+    {
+      "path": "docs/DEVELOPMENT_STATUS.md",
+      "bytes": 12575,
+      "sha256": "8ec84c0634f77594423385434e416768a09be864efee4e02b8e91787c36f97f2"
+    },
+    {
+      "path": "docs/IMPLEMENTATION_PLAN.md",
+      "bytes": 18345,
+      "sha256": "4db1104009eaaf92ed26469e9059f29974ee602fb3c4ff7df4100e83d2594478"
+    },
+    {
+      "path": "docs/PRD.md",
+      "bytes": 33703,
+      "sha256": "9e2bb54a821b9c2557e104f4ca1f4c519927b8665afae612e3a0a8d720f2b6c9"
+    },
+    {
+      "path": "docs/RFQ_DESIGN.md",
+      "bytes": 6810,
+      "sha256": "44538c0f2b19a4b2f1c3714a1d8d8e9af487f098f7a8cb05a74666e87ea5e7f8"
+    },
+    {
+      "path": "docs/THREAT_MODEL.md",
+      "bytes": 15046,
+      "sha256": "81129140deb3efa51463313bccd7811f4db8f7ad03ec771a2b33ccdf4cee8afb"
+    },
+    {
+      "path": "package-lock.json",
+      "bytes": 255173,
+      "sha256": "89f6202c1cec6bd120e3f2ff45bf9be8ef26e4282d726a43c6e1e458549f80f0"
+    },
+    {
+      "path": "package.json",
+      "bytes": 2047,
+      "sha256": "c746c7f0ea5aa0305ce1a859644003e356598d8dccdfdaca84d99e31c934f6d9"
+    },
+    {
+      "path": "packages/adapter/src/index.ts",
+      "bytes": 8329,
+      "sha256": "b39db01ee548466e1c6cf157fec5480c03279efd3c0902085ce11225c36eaa2b"
+    },
+    {
+      "path": "packages/attestor/src/index.ts",
+      "bytes": 5725,
+      "sha256": "4b10555011b774f0c0fa30d39cf0e1cf8a1c35bb694c127790ae3f5463408778"
+    },
+    {
+      "path": "packages/issuer/src/index.ts",
+      "bytes": 4674,
+      "sha256": "ce6eea76955b3d7e20cbd608267148ec1569b08042edb8936b365131cbae3365"
+    },
+    {
+      "path": "packages/matcher/src/index.ts",
+      "bytes": 7156,
+      "sha256": "87cdab03cc4abe73116d582a5071b398e5fef9ebcab7461331e1562d49cd863a"
+    },
+    {
+      "path": "packages/sdk/src/account.ts",
+      "bytes": 3072,
+      "sha256": "d50f8cae8a566bee4e703506c03a1187ed5cf75d01a154afd4fe032cdef7bcc4"
+    },
+    {
+      "path": "packages/sdk/src/coins.ts",
+      "bytes": 1781,
+      "sha256": "8829170274eff5514e32a388c00a198f01469d24e6b9f8a421484a5c9fb10b00"
+    },
+    {
+      "path": "packages/sdk/src/crypto.ts",
+      "bytes": 3767,
+      "sha256": "8985692b0903646f340b2e373bdccd7fc651b7bce01dfc838394ef926cbeeb38"
+    },
+    {
+      "path": "packages/sdk/src/economics.ts",
+      "bytes": 2236,
+      "sha256": "1588a94620343c14abfa39d8498117fa0afd892b9fa9f691353fb1ee7eb5bfad"
+    },
+    {
+      "path": "packages/sdk/src/govern.ts",
+      "bytes": 3900,
+      "sha256": "7c33005c397d9dc977426d681e9a0f809fd63a11c70ceaeae9339c29d7e3a380"
+    },
+    {
+      "path": "packages/sdk/src/index.ts",
+      "bytes": 711,
+      "sha256": "e1f48edbe5326ea5e3a2ef7b8740fa26a050a1f760d3cbb0e20f2cbe6c9cc06f"
+    },
+    {
+      "path": "packages/sdk/src/notes.ts",
+      "bytes": 7325,
+      "sha256": "26d42b25395d669a67a84a3888b9ea773e444447544254b6f7cf7444c33e74c1"
+    },
+    {
+      "path": "packages/sdk/src/rfq.ts",
+      "bytes": 9304,
+      "sha256": "c47120d1b86abf2a0d0189eb28ff49b4eb4b44a3b7d95f1fb30041269e336fc2"
+    },
+    {
+      "path": "packages/sdk/src/viewkeys.ts",
+      "bytes": 9325,
+      "sha256": "1fd9a3ed15500448663649ec07ab493afe4eadfc1034dbc76bb85b175882e612"
+    },
+    {
+      "path": "scripts/artifact-lock.mjs",
+      "bytes": 1283,
+      "sha256": "de83d425fd022c08ec9fda8044a47941ba2d0fdc79db866efe879e9ba4d53697"
+    },
+    {
+      "path": "scripts/compile.mjs",
+      "bytes": 2312,
+      "sha256": "7e095309a2489d72a4dad8e107711ef1e7f5070f482ee2abfda4fed3d9326d40"
+    },
+    {
+      "path": "scripts/release-evidence.mjs",
+      "bytes": 2802,
+      "sha256": "6bea829fc7bb2e5529ba06a82eda5f1e32adc9f3ca4f428442ce27602924dc7f"
+    },
+    {
+      "path": "scripts/run-e2e.mjs",
+      "bytes": 1255,
+      "sha256": "3a83b81232a8f82ef45810ea8d1900706e5c1038bc5664d9e66607c818c485fb"
+    },
+    {
+      "path": "scripts/wait-for-dust.ts",
+      "bytes": 1650,
+      "sha256": "c5175b3a1f0a14a1278b002b30aae16709431f84bd9b681577286d10b7c81bd4"
+    },
+    {
+      "path": "src/config.ts",
+      "bytes": 2691,
+      "sha256": "cf6098b25275ef4079f99f44a79c6ec9ca9b6e592cf02411c59822015e57e165"
+    },
+    {
+      "path": "src/providers.ts",
+      "bytes": 3851,
+      "sha256": "09e79cf951a19270935c96645e44a445c97323581a150fa93bc2c2cba422beb5"
+    },
+    {
+      "path": "src/wallet.ts",
+      "bytes": 11548,
+      "sha256": "ed97c22ac12e255c6e991b4c963e1e4d91271d731e9aa2572f0abbe0abc9d2cd"
+    },
+    {
+      "path": "test/e2e/wicked.e2e.test.ts",
+      "bytes": 22562,
+      "sha256": "49fc03d42564cfcc59f9fe70593605fafc5095bc2056de0463bb50b88625a82d"
+    },
+    {
+      "path": "test/sim/adapter.sim.test.ts",
+      "bytes": 5579,
+      "sha256": "c7a27418b7d0d45af83dffeead0d768ffd3fcc31d2d43c3d589df74203c6f630"
+    },
+    {
+      "path": "test/sim/disclosure.sim.test.ts",
+      "bytes": 7416,
+      "sha256": "5009e7868b934997e74042fb6ae0af208abf0d1c82ab5e23c2c49a5e893154e8"
+    },
+    {
+      "path": "test/sim/fixture.ts",
+      "bytes": 6986,
+      "sha256": "0f21df3adb8a5e01c993a05946cd5f28c0ef1873a2e67cfec39d9d27c4993049"
+    },
+    {
+      "path": "test/sim/flows.ts",
+      "bytes": 4898,
+      "sha256": "d8b3f017c11826f5ae2ee0cb611f28b044325cff13a63431a485d1fe20712950"
+    },
+    {
+      "path": "test/sim/guards.sim.test.ts",
+      "bytes": 25832,
+      "sha256": "36a05d841a7c64969dec9b0653dc970d3831407eb060ba4cbe4e03fa32e2d6e2"
+    },
+    {
+      "path": "test/sim/hardening.sim.test.ts",
+      "bytes": 13809,
+      "sha256": "02456546e211db746828cebc0a77724965aeb430afeb69fc0fc08ec0a1cd5cb0"
+    },
+    {
+      "path": "test/sim/harness.ts",
+      "bytes": 9474,
+      "sha256": "70ddd3e6cdc8c808b0eecb6892fb002b13a9382a250fc2323b177a7102972899"
+    },
+    {
+      "path": "test/sim/lifecycle.sim.test.ts",
+      "bytes": 6149,
+      "sha256": "82ad5b101eded7b83f0079562ab735541f5ae2ffc71d97948f21abbb0bb5e641"
+    },
+    {
+      "path": "test/sim/privacy.sim.test.ts",
+      "bytes": 5892,
+      "sha256": "504eda665fde3b9d04723467c12d38865f3cae1bb44214836236254f28ed8ada"
+    },
+    {
+      "path": "test/sim/rfq.sim.test.ts",
+      "bytes": 6448,
+      "sha256": "95c20e2f6d695e6ece23e67d63a861e01f8e3888bb19406b4c7ff11cd89c4328"
+    },
+    {
+      "path": "test/sim/services.sim.test.ts",
+      "bytes": 3358,
+      "sha256": "ebcb34aab48f60227dd6bcf64379407df4f9137dd1d7bd8b7c363c3dda9793bf"
+    },
+    {
+      "path": "toolchain.json",
+      "bytes": 1877,
+      "sha256": "79550d77669e47f99e26ef957ab2fd95d4d46dd2d0db37b5958b4e6e470334be"
+    },
+    {
+      "path": "tsconfig.json",
+      "bytes": 526,
+      "sha256": "c75be0b05d34056494787f37e7a8d734e9fd8d771b179a410acc47ab45b847ae"
+    },
+    {
+      "path": "vitest.config.ts",
+      "bytes": 355,
+      "sha256": "2c13fa11c8163e82dc7fb115fa33d9c50f3c72307dc958c0984db5873823e197"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "contracts/managed/rwaissuer/compiler/contract-info.json",
+      "bytes": 2248,
+      "sha256": "6c41ade129161145a7e28bb2962c2cb54606effa1f3860406a21749b38af1c0a"
+    },
+    {
+      "path": "contracts/managed/rwaissuer/compiler/contract-manifest.json",
+      "bytes": 2208,
+      "sha256": "9df95c7c6a1a1eb4a596be08c7efd44b98253568e0d197371b456ed05c32537c"
+    },
+    {
+      "path": "contracts/managed/rwaissuer/contract/index.d.ts",
+      "bytes": 2880,
+      "sha256": "8b2b6ebda0d49dc029e88b41f98e132af597d3855976036a9a8905a948ed2430"
+    },
+    {
+      "path": "contracts/managed/rwaissuer/contract/index.js",
+      "bytes": 38635,
+      "sha256": "16de2504a84e3968477ada4e3c9d858aa2e7022124cdc80a6434ab998e430462"
+    },
+    {
+      "path": "contracts/managed/rwaissuer/contract/index.js.map",
+      "bytes": 1689,
+      "sha256": "fdd9be759c1f15a0bc512186e74f097f10709e66f7ae8f67e1b5549c8dce2635"
+    },
+    {
+      "path": "contracts/managed/rwaissuer/keys/mint.prover",
+      "bytes": 22550524,
+      "sha256": "6f3a3fb10b8cc50926a4f979b143f8ec234a6a8e7e70d3ad3fc0cb2d47c42d7f"
+    },
+    {
+      "path": "contracts/managed/rwaissuer/keys/mint.verifier",
+      "bytes": 2121,
+      "sha256": "ca5ebdcb6d80e9087c64abacfbb9d6d096606cedae3fb910aa6c225a8d18d45d"
+    },
+    {
+      "path": "contracts/managed/rwaissuer/keys/tokenColor.prover",
+      "bytes": 11277066,
+      "sha256": "747c027aaba984d15ee084c006dd8fd2cfbacebf3eb3e982a441d855c55af70f"
+    },
+    {
+      "path": "contracts/managed/rwaissuer/keys/tokenColor.verifier",
+      "bytes": 2121,
+      "sha256": "d3145d21cafde4a0200fd307bed33de8ec7e5b11ca8f12a13151bbd977f0bbba"
+    },
+    {
+      "path": "contracts/managed/rwaissuer/zkir/mint.bzkir",
+      "bytes": 1772,
+      "sha256": "f4b284f60227eaa73d67fd358275e8f947feb67ab86b30f9f640c8133ea6afb3"
+    },
+    {
+      "path": "contracts/managed/rwaissuer/zkir/mint.zkir",
+      "bytes": 5928,
+      "sha256": "3794ab536214bc5bbd463c73cc005a3c2b749a11ab578b2ceb375b7d3d8cde69"
+    },
+    {
+      "path": "contracts/managed/rwaissuer/zkir/tokenColor.bzkir",
+      "bytes": 506,
+      "sha256": "5285a7ed62b5612fdf1cf2a3a10a6b05202aede0080345bacf90a65e72f8af02"
+    },
+    {
+      "path": "contracts/managed/rwaissuer/zkir/tokenColor.zkir",
+      "bytes": 1672,
+      "sha256": "a94966457ca218516b45ce448adb12b834bd19001aaddd12a75e4a579576b66b"
+    },
+    {
+      "path": "contracts/managed/wicked/compiler/contract-info.json",
+      "bytes": 49361,
+      "sha256": "ec1154d2e90d8865119508ac6828e50d5f4cd735ebed2fce94b9a2b1f37d74af"
+    },
+    {
+      "path": "contracts/managed/wicked/compiler/contract-manifest.json",
+      "bytes": 5386,
+      "sha256": "616561cebd0ce2c3896297d8ed6e48c5c8f40721c2b05985447396011fa0a5af"
+    },
+    {
+      "path": "contracts/managed/wicked/contract/index.d.ts",
+      "bytes": 23648,
+      "sha256": "a86c7b81451b571dd831764340c59608620682f2874d4ead8f11da71b8ad7b30"
+    },
+    {
+      "path": "contracts/managed/wicked/contract/index.js",
+      "bytes": 605090,
+      "sha256": "6ce78c55a5e4c75c09f0ec022f313afc2d9db569f11078a38533cca1db26bb64"
+    },
+    {
+      "path": "contracts/managed/wicked/contract/index.js.map",
+      "bytes": 23426,
+      "sha256": "a7037a6353d89f2c9bc33c4b192755689d5225b1e2957541275daca510496946"
+    },
+    {
+      "path": "contracts/managed/wicked/keys/advanceEpoch.prover",
+      "bytes": 12328339,
+      "sha256": "a3f12228ca318f75d5512ff1b8dac713794e729875df5b264f88a6d4494abb83"
+    },
+    {
+      "path": "contracts/managed/wicked/keys/advanceEpoch.verifier",
+      "bytes": 2313,
+      "sha256": "f622294ee57cc6f068a00e311760cb0efed73dbcef604916cf346003fb921414"
+    },
+    {
+      "path": "contracts/managed/wicked/keys/cancelOrder.prover",
+      "bytes": 24648179,
+      "sha256": "2d0fa8d110df81212558788d97a058af79b73a93b6f5838c0dea9f806a0041ed"
+    },
+    {
+      "path": "contracts/managed/wicked/keys/cancelOrder.verifier",
+      "bytes": 2313,
+      "sha256": "3a7a673e3f34f847ca5df3ef29a499e7e2d226093ecead5a1734059e9372d698"
+    },
+    {
+      "path": "contracts/managed/wicked/keys/deposit.prover",
+      "bytes": 49296588,
+      "sha256": "629d48d09afa34b51993cd14a3cd88aceff1669d6e8826b6202e2b940e78b848"
+    },
+    {
+      "path": "contracts/managed/wicked/keys/deposit.verifier",
+      "bytes": 2313,
+      "sha256": "f424f0dc316d27ff4ed20bfa7f70be6267020ecda7b7d2ee8a12a8009ccae68a"
+    },
+    {
+      "path": "contracts/managed/wicked/keys/govern.prover",
+      "bytes": 12332843,
+      "sha256": "1544ef10875793ebb9a3f2fa6c8dc3b3a18113f057d5e9ae2d472e9d6cd8cf2c"
+    },
+    {
+      "path": "contracts/managed/wicked/keys/govern.verifier",
+      "bytes": 2313,
+      "sha256": "1978f6cc8a44a13a207bf4e55bef0654b5a591f8642ee57527538feae7c3a067"
+    },
+    {
+      "path": "contracts/managed/wicked/keys/settleMatch.prover",
+      "bytes": 197176905,
+      "sha256": "7b1a8e8d966634a12fb3f4baa2397f7ec6e8d18b459563267fef5f19a0e52ba9"
+    },
+    {
+      "path": "contracts/managed/wicked/keys/settleMatch.verifier",
+      "bytes": 2313,
+      "sha256": "ca038ba740d3ce2a5d11e47c4055b85a5e2db94083f2140e14efda7a1a19466e"
+    },
+    {
+      "path": "contracts/managed/wicked/keys/submitOrder.prover",
+      "bytes": 24654000,
+      "sha256": "88467e029c111f6f4c44083978dcd497241f648d1e403910d3f70c10fa796fb1"
+    },
+    {
+      "path": "contracts/managed/wicked/keys/submitOrder.verifier",
+      "bytes": 2313,
+      "sha256": "d9c7f787cfbebcc730222a92cb4690427add312898518b9d7ec584971794aad7"
+    },
+    {
+      "path": "contracts/managed/wicked/keys/withdraw.prover",
+      "bytes": 98587252,
+      "sha256": "3150e1a923fc5b903f58e8bcb91402e2e0bd840f347fdce8baf02387c66d629d"
+    },
+    {
+      "path": "contracts/managed/wicked/keys/withdraw.verifier",
+      "bytes": 2313,
+      "sha256": "6de9f9295e79247fd3346b0484815efd3de5751e4b96b6ba354a621b409155e1"
+    },
+    {
+      "path": "contracts/managed/wicked/zkir/advanceEpoch.bzkir",
+      "bytes": 2803,
+      "sha256": "d613d428067114d01140677e8b8507105bb23a6c841a15b0c5bc25cab7b0c528"
+    },
+    {
+      "path": "contracts/managed/wicked/zkir/advanceEpoch.zkir",
+      "bytes": 10077,
+      "sha256": "417bb8ea85d30a4339f577a8ec93385a0a01a915dda36f16802c7dc79ef38826"
+    },
+    {
+      "path": "contracts/managed/wicked/zkir/cancelOrder.bzkir",
+      "bytes": 1875,
+      "sha256": "6f901335572da81973193a7aafc500b6171a145f0da81923f24cca50f68af821"
+    },
+    {
+      "path": "contracts/managed/wicked/zkir/cancelOrder.zkir",
+      "bytes": 6055,
+      "sha256": "ac8a5b304d106e94582df2effac608657b67e4421e2c09dec4b4e13f80e1a554"
+    },
+    {
+      "path": "contracts/managed/wicked/zkir/deposit.bzkir",
+      "bytes": 8748,
+      "sha256": "c13644fe0fc0cb8c18581545e202064511be72375f62b60f20404673f1717d9c"
+    },
+    {
+      "path": "contracts/managed/wicked/zkir/deposit.zkir",
+      "bytes": 28782,
+      "sha256": "6acf73a9efa755ec1c171c2fce821f7e253086d25bcad22d8aa6b09176d47212"
+    },
+    {
+      "path": "contracts/managed/wicked/zkir/govern.bzkir",
+      "bytes": 7307,
+      "sha256": "058f896043e3c44c9a361ef4955f0628a70cb1e13da76295dcbeca1b900f4a5c"
+    },
+    {
+      "path": "contracts/managed/wicked/zkir/govern.zkir",
+      "bytes": 22180,
+      "sha256": "d52b234440db02bdaca1a99cadc78b247a9273e7c7265c464d811e45dbe1392b"
+    },
+    {
+      "path": "contracts/managed/wicked/zkir/settleMatch.bzkir",
+      "bytes": 39847,
+      "sha256": "4a94c6d5e2f2f730757a9b448f1aecb4f38a402870834365d4406a7561ddc339"
+    },
+    {
+      "path": "contracts/managed/wicked/zkir/settleMatch.zkir",
+      "bytes": 127736,
+      "sha256": "42027ea98f42bacfd4158f3e64d56088eff3006b46b70452e6f4bef92472a2cd"
+    },
+    {
+      "path": "contracts/managed/wicked/zkir/submitOrder.bzkir",
+      "bytes": 7696,
+      "sha256": "942aaa44df90df67b6b2e42da9578a83f36826f6e14f8ab71516ee8c244911db"
+    },
+    {
+      "path": "contracts/managed/wicked/zkir/submitOrder.zkir",
+      "bytes": 25952,
+      "sha256": "54c9158dc0bd4e08795e6eed56b591256384aa736647b06d21ae70689423a770"
+    },
+    {
+      "path": "contracts/managed/wicked/zkir/withdraw.bzkir",
+      "bytes": 16340,
+      "sha256": "1624baba7a683e39f2fa2ccb1fec9777a46122ca431d018603a17c49f331f33d"
+    },
+    {
+      "path": "contracts/managed/wicked/zkir/withdraw.zkir",
+      "bytes": 51492,
+      "sha256": "27c64447cd7c2b17737830bf60d45b3cd40a026fcf8190dac14bb04c91ba29ee"
+    }
+  ],
+  "provableCoreCircuits": [
+    "govern",
+    "deposit",
+    "withdraw",
+    "submitOrder",
+    "cancelOrder",
+    "advanceEpoch",
+    "settleMatch"
+  ],
+  "compilerExecutable": {
+    "path": ".tools/compact",
+    "bytes": 11007920,
+    "sha256": "99bb25ee3e32c8b248f2c83cc11d12eb62ceb30ab52fd296c34310c86d5e38fa"
+  }
+}
