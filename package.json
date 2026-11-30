@@ -25,7 +25,8 @@
     "release:evidence": "node scripts/release-evidence.mjs",
     "wait:dust": "vite-node scripts/wait-for-dust.ts",
     "dev": "vite-node scripts/showcase.ts",
-    "build:web": "vite build --config web/vite.config.ts"
+    "build": "vite build --config web/vite.config.ts",
+    "build:web": "npm run build"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

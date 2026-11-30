@@ -30,7 +30,7 @@ const sourcePaths = (await walk('contracts')).filter((file) => !file.includes('/
 for (const directory of ['packages', 'src', 'scripts', 'test', 'docs', 'web', 'assets', 'deployments']) {
   sourcePaths.push(...(await walk(directory)).filter((file) => /\.(ts|mjs|md|js|cjs|py|html|css|svg|json)$/.test(file)));
 }
-sourcePaths.push('README.md', 'brand.md', '.gitignore', 'package.json', 'package-lock.json', 'toolchain.json', 'compose.yml', 'tsconfig.json', 'vitest.config.ts');
+sourcePaths.push('vercel.json', '.vercelignore', 'README.md', 'brand.md', '.gitignore', 'package.json', 'package-lock.json', 'toolchain.json', 'compose.yml', 'tsconfig.json', 'vitest.config.ts');
 const artifactPaths = await walk('contracts/managed');
 const evidence = {
   generatedAt: new Date().toISOString(),

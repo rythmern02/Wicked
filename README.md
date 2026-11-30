@@ -82,10 +82,32 @@ Spending keys, viewing keys, note randomness and credentials remain in the local
 
 ```bash
 npm run dev        # Local UI + SDK API, 127.0.0.1:5173
-npm run build:web  # Build the static interface into dist/web
+npm run build      # Build the static interface into dist/web
+npm run build:web  # Alias for npm run build
 ```
 
 The static build contains the UI only. Its `/api/*` operations require the local Node bridge; static hosting alone does not provide SDK execution. For production, implement an authenticated backend and client-owned signing/custody before connecting funds.
+
+## Deploy to Vercel — interface preview only
+
+The repository includes `vercel.json`. Import the **repository root** with these settings:
+
+| Setting | Value |
+|---|---|
+| Framework | Vite |
+| Root directory | Repository root (`.`), not `web/` |
+| Install command | `npm ci` |
+| Build command | `npm run build` |
+| Output directory | `dist/web` |
+| Environment variables | None required for the interface preview |
+
+The build does not require Compact, Docker, generated bindings or proving keys. It emits the interface, logo assets, public README and historical deployment metadata. `.vercelignore` excludes local databases, logs, media output, secrets, tool binaries and generated contract artifacts from CLI uploads.
+
+**This deploys an interface preview, not the interactive SDK backend.** Production builds label this mode and disable SDK action buttons rather than calling missing `/api/*` endpoints. Navigation, branding, documentation and historical metadata remain available. `npm run dev` retains the complete local simulator workflow.
+
+The current API is implemented in Vite's `configureServer` hook and stores its synthetic scenario in process memory. It is not a Vercel Function. To run the full demo online, extract an API handler, package the required compiled runtime without proving keys, and implement isolated session state that survives serverless instance changes. Add authentication, resource limits and deployment-origin handling; do not publicly expose the current local development bridge. No backend or Vercel deployment has been provisioned by this configuration change.
+
+Reference: [Vercel's Vite guide](https://vercel.com/docs/frameworks/frontend/vite) and [project configuration](https://vercel.com/docs/project-configuration/vercel-json).
 
 ## SDK guide
 

@@ -1,20 +1,23 @@
 const $ = (s) => document.querySelector(s);
 const escape = (v) => String(v).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = (v) => Number(v).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+// The SDK bridge is a local Vite plugin, not a deployed serverless API.
+const sdkEnabled = import.meta.env.DEV;
 let side = 'buy', owner = '', preview, pending = false, auditAvailable = false, withdrawalAvailable = false;
 const payload = () => ({ side, lots: $('#lots').value, limit: $('#limit').value });
 function notify(text, kind = '') { $('#notice').textContent = text; $('#notice').className = kind; }
 async function api(route, data) {
+  if (!sdkEnabled) throw new Error('SDK execution is available in the local app. This hosted build is an interface preview.');
   const response = await fetch(`/api/${route}`, data ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)} : {});
   const value = await response.json();
   if (!response.ok) throw new Error(value.error || 'The local SDK could not complete this action.');
   return value;
 }
 function controls() {
-  $('#simulate').disabled = pending || !preview?.executable;
-  $('#audit').disabled = pending || !auditAvailable;
-  $('#withdraw').disabled = pending || !withdrawalAvailable;
-  for (const element of document.querySelectorAll('#preview-button,#rfq,#lots,#limit,#buy,#sell')) element.disabled = pending;
+  $('#simulate').disabled = !sdkEnabled || pending || !preview?.executable;
+  $('#audit').disabled = !sdkEnabled || pending || !auditAvailable;
+  $('#withdraw').disabled = !sdkEnabled || pending || !withdrawalAvailable;
+  for (const element of document.querySelectorAll('#preview-button,#rfq,#lots,#limit,#buy,#sell')) element.disabled = !sdkEnabled || pending;
 }
 async function action(label, fn) {
   if (pending) return;
@@ -91,7 +94,21 @@ $('#copy-owner').addEventListener('click',async () => {
   try { await navigator.clipboard.writeText(owner); notify('Public demo owner tag copied. No secret key was copied.', 'success'); }
   catch { notify(`Public demo owner tag: ${owner}`); }
 });
-api('info').then((info) => {
+if (sdkEnabled) api('info').then((info) => {
   owner = info.owner; $('#owner').textContent = `${owner.slice(0,5)}…${owner.slice(-4)}`;
   $('#connection').textContent = 'Local SDK ready'; $('#deployment-address').textContent = info.deployment.contractAddress;
 }).catch(() => { $('#connection').textContent = 'SDK unavailable'; notify('Start the local SDK bridge with npm run dev. Reload to retry.', 'error'); });
+else {
+  controls();
+  $('#connection').textContent = 'Interface preview';
+  $('#copy-owner').disabled = true;
+  $('#copy-owner').firstChild.textContent = 'No SDK session ';
+  $('#owner').textContent = '—';
+  document.querySelector('.mode-label').firstChild.textContent = 'INTERFACE PREVIEW ';
+  document.querySelector('footer').lastElementChild.textContent = 'Interface preview · SDK backend not deployed · No live funds';
+  document.querySelectorAll('a[href="/api/readme"]').forEach((link) => { link.href = '/README.md'; });
+  notify('Public interface preview. SDK actions require the local Node bridge: run npm run dev for the working simulation.');
+  fetch('/deployment.json').then((response) => { if (!response.ok) throw new Error('Metadata unavailable'); return response.json(); })
+    .then((deployment) => { $('#deployment-address').textContent = deployment.contractAddress; })
+    .catch(() => { $('#deployment-address').textContent = 'Historical deployment metadata unavailable.'; });
+}

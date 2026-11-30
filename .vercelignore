@@ -1,0 +1,17 @@
+node_modules/
+dist/
+out/
+artifacts/
+logs/
+midnight-level-db/
+.tools/
+.git/
+.agents/
+.codex/
+.aws/
+.env
+.env.*
+!.env.example
+contracts/managed/
+*.log
+**/__pycache__/

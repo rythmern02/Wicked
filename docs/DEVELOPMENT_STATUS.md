@@ -83,3 +83,7 @@ Mainnet readiness remains **blocked**. This status does not depend on an assumpt
 ## Local showcase and demo
 
 `npm run dev` serves the lightweight interface and Node SDK bridge at `http://127.0.0.1:5173`. It executes actual SDK cryptography and the compiled in-memory simulator with synthetic identities/assets; no chain transaction or proof is submitted. UI HTTP and browser checks cover preview, settlement, five output notes, audit decryption/completeness/omission detection, withdrawal, RFQ signatures, stale-preview protection and 375/768/1600px layouts. `npm run build:web` produces the static interface; its SDK API still requires the Node bridge. Historical deployment metadata is explicitly qualified in `deployments/local.json`. The updated simulator flow accepts a lot count while preserving all default protocol regression behavior.
+
+## Vercel build compatibility
+
+`npm run build` and `vercel.json` target a static interface preview in `dist/web`. Public documentation and historical metadata are emitted with the UI, and production mode disables SDK actions while explaining the absent backend. The interactive simulator API remains local-only; it needs a separate deployable API and isolated durable session design before full serverless hosting. Generated Compact artifacts, proving keys and the compiler are not required by this frontend build.
