@@ -139,3 +139,97 @@ describe('order authority and epoch integrity', () => {
   });
 });
 
+describe('private fees and authenticated disclosure', () => {
+  it('mints a private treasury note that the treasury can actually withdraw', async () => {
+    const venue = await deployVenue();
+    const treasuryCredential = await onboard(venue, venue.admin);
+    const epoch = await runEpoch(venue, OPEN);
+    await settle(venue, epoch);
+    const feeNote = noteFrom(QUOTE, epoch.economics.fee * 2n, venue.admin.ownerTag,
+      venue.sim.privateState.lastTreasuryR!);
+    expect(feeNote.commitment).toEqual(treasuryCommitment(venue, epoch.economics.fee));
+    expect(venue.sim.ledger().notes.findPathForLeaf(feeNote.commitment)).toBeDefined();
+    expect(Object.keys(venue.sim.ledger())).not.toContain('feesAccrued');
+    assertNotInPublicState(venue.sim.ledger(), { 'treasury note blinding factor': feeNote.r });
+    const vaultCoin = [...venue.sim.ledger().vault].find(([, coin]) =>
+      Buffer.from(coin.color).equals(Buffer.from(QUOTE_COLOR)))!;
+    const recipient = { bytes: randomBytes32() };
+    venue.sim.privateState = createWickedPrivateState(venue.admin.localSecret, {
+      caller: { ...treasuryCredential, eligibilityPath: eligibilityPath(venue, venue.admin.ownerTag) },
+      withdrawAuth: { signature: signWithdrawal(venue.admin, feeNote, recipient.bytes, epoch.epochNo),
+        notePath: notePath(venue, feeNote.commitment) },
+    });
+    await venue.sim.call('withdraw', QUOTE, feeNote.amount, venue.admin.ownerTag,
+      venue.admin.spend.x, venue.admin.spend.y, feeNote.r, vaultCoin[0], recipient);
+    expect(venue.sim.ledger().spent.size()).toBe(3n);
+  });
+
+  it.each(['price', 'lots', 'assetId', 'epochNo', 'side', 'commitment', 'auditSalt'] as const)(
+    'rejects a disclosure with its %s altered but the correct nullifier', async (field) => {
+      const venue = await deployVenue();
+      const epoch = await runEpoch(venue, OPEN);
+      await settle(venue, epoch);
+      const record: TradeRecord = { epochNo: epoch.epochNo, assetId: EQUITY, side: 0n, lots: 500n,
+        price: epoch.price, nullifier: epoch.aliceLeg.nullifier, commitment: epoch.aliceNote.commitment, auditSalt: auditSaltOf(epoch.aliceNote) };
+      const head = venue.sim.ledger().journalHeads.lookup(epoch.alice.ownerTag);
+      expect(verifyCompleteness([record], head).complete).toBe(true);
+      const altered = { ...record, [field]: field === 'side' ? 1n : typeof record[field] === 'bigint' ? 999n : randomBytes32() };
+      expect(verifyCompleteness([altered], head).complete).toBe(false);
+    });
+});
+
+describe('registered lot size', () => {
+  it('moves lotSize minor units per lot and authenticates those output notes', async () => {
+    const venue = await deployVenue();
+    const asset = randomBytes32();
+    const color = randomBytes32();
+    await venue.sim.call('govern', ...govern.registerAsset(asset, color, 10n));
+    const seller = createAccount();
+    const buyer = createAccount();
+    const sc = await onboard(venue, seller);
+    const bc = await onboard(venue, buyer);
+    const sn = await deposit(venue, seller, sc, asset, color, 100n);
+    const bn = await deposit(venue, buyer, bc, QUOTE, QUOTE_COLOR, 10_000n);
+    venue.feed.set({ assetId: asset, bid: 100n, ask: 100n, marketOpen: true });
+    const price = await venue.attestor.attest(asset, 1n);
+    venue.sim.privateState = createWickedPrivateState(venue.admin.localSecret, { price });
+    await venue.sim.call('advanceEpoch');
+    const makeOrder = (side: bigint, owner: Uint8Array) => createOrder({ side, assetId: asset,
+      lots: 5n, limitPrice: 100n, expiry: venue.farFuture, owner });
+    const so = makeOrder(0n, seller.ownerTag);
+    const bo = makeOrder(1n, buyer.ownerTag);
+    for (const [account, credential, order] of [[seller, sc, so], [buyer, bc, bo]] as const) {
+      venue.sim.privateState = createWickedPrivateState(account.localSecret, {
+        caller: { ...credential, eligibilityPath: eligibilityPath(venue, account.ownerTag) }, order,
+      });
+      await venue.sim.call('submitOrder', order.commitment);
+    }
+    const sl = buildLeg(seller, { order: so, inputNote: sn, takeAsset: QUOTE, takeAmount: 500n,
+      giveAmount: 50n, price: 100n, epochNo: 1n });
+    const bl = buildLeg(buyer, { order: bo, inputNote: bn, takeAsset: asset, takeAmount: 50n,
+      giveAmount: 500n, price: 100n, epochNo: 1n });
+    const toLeg = (account: typeof seller, order: typeof so, input: typeof sn, output: typeof sl) => ({
+      side: order.side, lots: order.lots, limitPrice: order.limitPrice, orderExpiry: order.expiry,
+      orderSalt: order.salt, owner: account.ownerTag, vkX: account.spend.x, vkY: account.spend.y,
+      inAmount: input.amount, inR: input.r, proceedsR: output.proceedsNote.r, changeR: output.changeNote.r,
+    });
+    venue.sim.privateState = createWickedPrivateState(randomBytes32(), { price, legs: [
+      { intentSig: sl.signature, notePath: notePath(venue, sn.commitment),
+        credential: { ...sc, eligibilityPath: eligibilityPath(venue, seller.ownerTag) } },
+      { intentSig: bl.signature, notePath: notePath(venue, bn.commitment),
+        credential: { ...bc, eligibilityPath: eligibilityPath(venue, buyer.ownerTag) } },
+    ] });
+    await venue.sim.call('settleMatch', asset, toLeg(seller, so, sn, sl), toLeg(buyer, bo, bn, bl));
+    expect(venue.sim.ledger().notes.findPathForLeaf(bl.proceedsNote.commitment)).toBeDefined();
+    expect(bl.proceedsNote.amount).toBe(50n);
+    // Private transcript outputs and circuit input are deliberately excluded.
+    const publicTranscript = venue.sim.lastContext!.callProofDataTrace.flatMap((call) => call.publicTranscript);
+    const auditSaltBytes = CompactTypeField.toValue(auditSaltOf(sn))[0]!;
+    expect(auditSaltBytes).not.toEqual(sn.r);
+    assertNotInPublicState(publicTranscript, { 'seller input r': sn.r, 'buyer input r': bn.r,
+      'seller order salt': so.salt, 'buyer order salt': bo.salt, 'price opening salt': price.bindingSalt,
+      'private audit salt': auditSaltBytes });
+    assertNotInPublicState(venue.sim.ledger(), { 'private audit salt': auditSaltBytes });
+    expect(venue.sim.contract).toBeInstanceOf(Contract);
+  });
+});
