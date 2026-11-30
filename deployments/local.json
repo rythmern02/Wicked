@@ -1,0 +1,10 @@
+{
+  "network": "undeployed",
+  "status": "historical-local-test-only",
+  "verifiedOn": "2026-11-30",
+  "contractAddress": "7918b8101136fcf0b3dbfe76e01872d6a0bcf9f2ee87c5ba1a8f193d37c222bc",
+  "equityIssuer": "e5fc7b7e1527480cdc0bf0a43d5b17f5791789640824abd8dade69aaad2acb58",
+  "quoteIssuer": "cd4e07e43bdeb7fc654e54d5dec3ffa47e41b551f9c14022687c84011a3f581a",
+  "source": "Observed in the successful ten-test local devnet lifecycle run on 2026-11-30; protocol address observed in the deployment log, issuer addresses observed during test setup.",
+  "notice": "Containers were removed after verification. These are historical local addresses, not active public deployments. No Preview, Preprod or mainnet deployment is claimed."
+}
