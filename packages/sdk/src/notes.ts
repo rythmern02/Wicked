@@ -54,6 +54,8 @@ export const nullifierOf = (note: Note): Uint8Array =>
   pureCircuits.Notes_nullifierOf(note.commitment, note.r);
 
 /** Read-only audit opening, derived one-way without revealing the note's r. */
+export const auditSaltOf = (note: Pick<Note, 'r'>): bigint => pureCircuits.Notes_auditSalt(note.r);
+
 // ---------------------------------------------------------------------------
 // Orders
 // ---------------------------------------------------------------------------
