@@ -44,6 +44,37 @@
 module notes {
   import CompactStandardLibrary;
 
+  export pure circuit cancellationAuthority(order: Bytes<32>, owner: Bytes<32>, salt: Bytes<32>): Bytes<32> {
+    // Both order and eligible owner tags are public. An unsalted hash of the
+    // pair would identify the submitter by enumeration of the eligibility set.
+    return persistentCommit<[Bytes<22>, Bytes<32>, Bytes<32>]>(["wicked:cancel-owner:v1", order, owner], salt);
+  }
+
+  export pure circuit cancelDigest(order: Bytes<32>, epoch: Uint<64>): Vector<4, Field> {
+    return [transientHash<[Bytes<16>, Bytes<32>]>(["wicked:cancel:v1", order]),
+            epoch as Field, 0 as Field, 0 as Field];
+  }
+
+  // Salt is private: an unsalted midpoint hash could be enumerated.
+  export pure circuit epochPriceCommitment(
+    asset: Bytes<32>, price: Uint<64>, epoch: Uint<64>, salt: Bytes<32>
+  ): Bytes<32> {
+    return persistentCommit<[Bytes<15>, Bytes<32>, Uint<64>, Uint<64>]>(
+      ["wicked:epoch:v1", asset, price, epoch], salt);
+  }
+
+  // One-way derivation: an audit export must not hand out the note's own
+  // blinding factor, which could expose additional balance information.
+  // The resulting Field is retained in the encrypted audit receipt. Auditors
+  // replay the stable persistent record hash with that value, without needing
+  // to re-run this version-specific private derivation after an upgrade.
+  export pure circuit auditSalt(r: Bytes<32>): Field {
+    return transientHash<[Bytes<20>, Bytes<32>]>(["wicked:audit-salt:v1", r]);
+  }
+
+
+  // Binds a note to a Jubjub verification key without putting the key itself
+  // in the commitment preimage. Two accounts with different keys can never
   // produce the same tag, and the tag reveals nothing about the key.
   //
   // `pure`, so the compiler also emits a TypeScript version. The SDK calls it
