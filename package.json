@@ -23,7 +23,9 @@
     "proof:up": "docker compose up -d --wait proof-server",
     "verify": "npm run compile:fast && npm run typecheck && npm run test:sim",
     "release:evidence": "node scripts/release-evidence.mjs",
-    "wait:dust": "vite-node scripts/wait-for-dust.ts"
+    "wait:dust": "vite-node scripts/wait-for-dust.ts",
+    "dev": "vite-node scripts/showcase.ts",
+    "build:web": "vite build --config web/vite.config.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
