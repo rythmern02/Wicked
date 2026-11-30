@@ -551,5 +551,43 @@ describe('Wicked on a Midnight devnet', () => {
     });
   }, 300_000);
 
+  it('cancels unmatched interest using the owner signature and private salt', async () => {
+    const order = createOrder({ side: SELL, assetId: EQUITY, lots: 1n, limitPrice: 200n,
+      expiry: farFuture, owner: alice.ownerTag });
+    await callAs(STATE.ALICE, createWickedPrivateState(alice.localSecret, {
+      caller: { ...aliceCred, eligibilityPath: await eligibilityPath(alice.ownerTag) }, order,
+    }), 'submitOrder', [order.commitment]);
+    expect((await queryLedger()).orders.member(order.commitment)).toBe(true);
+    await callAs(STATE.ALICE, createWickedPrivateState(alice.localSecret, {
+      cancelAuth: { signature: signCancellation(alice, order.commitment, epochNo), salt: order.salt },
+    }), 'cancelOrder', [order.commitment, alice.spend.x, alice.spend.y]);
+    const state = await queryLedger();
+    expect(state.orders.member(order.commitment)).toBe(false);
+    expect(state.orderAuthorities.member(order.commitment)).toBe(false);
+  }, 900_000);
 
+  it('withdraws settled proceeds with a real proof and preserves the vault change', async () => {
+    const before = await queryLedger();
+    const [vaultKey, coin] = [...before.vault].find(([, value]) =>
+      Buffer.from(value.color).equals(Buffer.from(QUOTE_COLOR)))!;
+    const recipient = { bytes: encodeCoinPublicKey(wallet.getCoinPublicKey()) };
+    await callAs(STATE.ALICE, createWickedPrivateState(alice.localSecret, {
+      caller: { ...aliceCred, eligibilityPath: await eligibilityPath(alice.ownerTag) },
+      withdrawAuth: {
+        signature: signWithdrawal(alice, aliceProceedsNote, recipient.bytes, epochNo),
+        notePath: await notePath(aliceProceedsNote.commitment),
+      },
+    }), 'withdraw', [QUOTE, aliceProceedsNote.amount, alice.ownerTag, alice.spend.x, alice.spend.y,
+      aliceProceedsNote.r, vaultKey, recipient]);
+    const after = await queryLedger();
+    expect(after.vault.member(vaultKey)).toBe(false);
+    const remaining = [...after.vault].filter(([, value]) =>
+      Buffer.from(value.color).equals(Buffer.from(QUOTE_COLOR)))
+      .reduce((sum, [, value]) => sum + value.value, 0n);
+    expect(remaining).toBe(coin.value - aliceProceedsNote.amount);
+    expect(after.spent.size()).toBe(before.spent.size() + 1n);
+  }, 900_000);
 });
+
+// `isRemote` is referenced so a public-network run stays an explicit choice.
+void isRemote;
