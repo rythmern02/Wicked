@@ -338,5 +338,97 @@ describe('Wicked on a Midnight devnet', () => {
     bobCred = { ...b, eligibilityPath: await eligibilityPath(bob.ownerTag) };
   }, 900_000);
 
+  it('shields both institutions’ positions with real proofs', async () => {
+    const depositFor = async (
+      slot: string,
+      account: WickedAccount,
+      cred: CredentialBundle,
+      assetId: Uint8Array,
+      color: Uint8Array,
+      amount: bigint,
+    ): Promise<Note> => {
+      const note = createNote(assetId, amount, account.ownerTag);
+      await callAs(
+        slot,
+        createWickedPrivateState(account.localSecret, {
+          caller: { ...cred, eligibilityPath: await eligibilityPath(account.ownerTag) },
+        }),
+        'deposit',
+        // A fresh-nonce coin, never one copied from the wallet: that is what
+        // makes it safe for the contract to store it publicly in `vault`.
+        [assetId, freshDepositCoin(color, amount), account.ownerTag, note.r],
+      );
+      return note;
+    };
+
+    aliceNote = await depositFor(STATE.ALICE, alice, aliceCred, EQUITY, EQUITY_COLOR, EQUITY_HELD);
+    bobNote = await depositFor(STATE.BOB, bob, bobCred, QUOTE, QUOTE_COLOR, QUOTE_HELD);
+
+    const l = await queryLedger();
+    expect(l.notes.findPathForLeaf(aliceNote.commitment)).toBeDefined();
+    expect(l.notes.findPathForLeaf(bobNote.commitment)).toBeDefined();
+    expect(l.vault.size()).toBe(2n);
+  }, 1_800_000);
+
+  it('opens a batch epoch against a signed midpoint', async () => {
+    feed.set({ assetId: EQUITY, bid: 99n, ask: 101n, marketOpen: true });
+    epochNo = (await queryLedger()).epochNo + 1n;
+    const attested = await attestor.attest(EQUITY, epochNo);
+    price = attested.attestation.midpoint;
+    expect(price).toBe(100n);
+
+    await callAs(
+      STATE.ADMIN,
+      createWickedPrivateState(admin.localSecret, { price: attested }),
+      'advanceEpoch',
+    );
+    expect((await queryLedger()).epochNo).toBe(epochNo);
+  }, 900_000);
+
+  it('accepts two sealed orders that reveal nothing', async () => {
+    const sellOrder = createOrder({
+      side: SELL,
+      assetId: EQUITY,
+      lots: LOTS,
+      limitPrice: 95n,
+      expiry: farFuture,
+      owner: alice.ownerTag,
+    });
+    const buyOrder = createOrder({
+      side: BUY,
+      assetId: EQUITY,
+      lots: LOTS,
+      limitPrice: 105n,
+      expiry: farFuture,
+      owner: bob.ownerTag,
+    });
+    orders = { sellOrder, buyOrder };
+
+    await callAs(
+      STATE.ALICE,
+      createWickedPrivateState(alice.localSecret, {
+        caller: { ...aliceCred, eligibilityPath: await eligibilityPath(alice.ownerTag) },
+        order: sellOrder,
+      }),
+      'submitOrder',
+      [sellOrder.commitment],
+    );
+    await callAs(
+      STATE.BOB,
+      createWickedPrivateState(bob.localSecret, {
+        caller: { ...bobCred, eligibilityPath: await eligibilityPath(bob.ownerTag) },
+        order: buyOrder,
+      }),
+      'submitOrder',
+      [buyOrder.commitment],
+    );
+
+    const l = await queryLedger();
+    expect(l.orders.member(sellOrder.commitment)).toBe(true);
+    expect(l.orders.member(buyOrder.commitment)).toBe(true);
+    // The public record of an order is a commitment and an epoch. Nothing else.
+    expect(l.orders.lookup(sellOrder.commitment)).toBe(epochNo);
+  }, 1_800_000);
+
 
 });
