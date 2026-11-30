@@ -430,5 +430,126 @@ describe('Wicked on a Midnight devnet', () => {
     expect(l.orders.lookup(sellOrder.commitment)).toBe(epochNo);
   }, 1_800_000);
 
+  it('settles the block atomically at the midpoint, moving no coin', async () => {
+    const { sellOrder, buyOrder } = orders;
+    const economics = settlementAmounts(LOTS, price, FEE_BPS);
+
+    // Each trader signs their own half, on their own machine.
+    const aliceLeg = buildLeg(alice, {
+      order: sellOrder,
+      inputNote: aliceNote,
+      takeAsset: QUOTE,
+      takeAmount: economics.sellerTake,
+      giveAmount: LOTS,
+      price,
+      epochNo,
+    });
+    const bobLeg = buildLeg(bob, {
+      order: buyOrder,
+      inputNote: bobNote,
+      takeAsset: EQUITY,
+      takeAmount: LOTS,
+      giveAmount: economics.buyerGive,
+      price,
+      epochNo,
+    });
+    aliceProceedsNote = aliceLeg.proceedsNote;
+
+    const toLeg = (
+      order: typeof sellOrder,
+      account: WickedAccount,
+      note: Note,
+      leg: typeof aliceLeg,
+    ): Leg => ({
+      side: order.side,
+      lots: order.lots,
+      limitPrice: order.limitPrice,
+      orderExpiry: order.expiry,
+      orderSalt: order.salt,
+      owner: account.ownerTag,
+      vkX: account.spend.x,
+      vkY: account.spend.y,
+      inAmount: note.amount,
+      inR: note.r,
+      proceedsR: leg.proceedsNote.r,
+      changeR: leg.changeNote.r,
+    });
+
+    feed.set({ assetId: EQUITY, bid: price, ask: price, marketOpen: true });
+    const attested = await attestor.attest(EQUITY, epochNo);
+
+    const vaultBefore = [...(await queryLedger()).vault].map(([k, v]) => [
+      Buffer.from(k).toString('hex'),
+      v.value,
+    ]);
+
+    // The matcher holds two signatures and the traders' precomputed outputs.
+    // It holds no spending key and no funds.
+    const matcherState = createWickedPrivateState(new Uint8Array(32), {
+      legs: [
+          {
+            intentSig: aliceLeg.signature,
+            notePath: await notePath(aliceNote.commitment),
+            credential: { ...aliceCred, eligibilityPath: await eligibilityPath(alice.ownerTag) },
+          },
+          {
+            intentSig: bobLeg.signature,
+            notePath: await notePath(bobNote.commitment),
+            credential: { ...bobCred, eligibilityPath: await eligibilityPath(bob.ownerTag) },
+          },
+        ],
+      price: attested,
+    });
+    await callAs(
+      STATE.MATCHER,
+      matcherState,
+      'settleMatch',
+      [EQUITY, toLeg(sellOrder, alice, aliceNote, aliceLeg), toLeg(buyOrder, bob, bobNote, bobLeg)],
+    );
+
+    const l = await queryLedger();
+
+    // Two notes destroyed; four trader notes and a treasury fee note created.
+    expect(l.spent.member(aliceLeg.nullifier)).toBe(true);
+    expect(l.spent.member(bobLeg.nullifier)).toBe(true);
+    for (const n of [
+      aliceLeg.proceedsNote,
+      aliceLeg.changeNote,
+      bobLeg.proceedsNote,
+      bobLeg.changeNote,
+    ]) {
+      expect(l.notes.findPathForLeaf(n.commitment)).toBeDefined();
+    }
+
+    // Both orders retired, the fee accrued, and the audit journal advanced.
+    expect(l.orders.member(sellOrder.commitment)).toBe(false);
+    expect(l.orders.member(buyOrder.commitment)).toBe(false);
+    expect(l.notes.findPathForLeaf(
+      createTreasuryNote(QUOTE, economics.fee * 2n, admin.ownerTag, matcherState.treasuryR).commitment,
+    )).toBeDefined();
+    expect(l.journalHeads.member(alice.ownerTag)).toBe(true);
+
+    // NO COIN MOVED. On a real chain, read back from a real indexer.
+    const vaultAfter = [...l.vault].map(([k, v]) => [Buffer.from(k).toString('hex'), v.value]);
+    expect(vaultAfter).toEqual(vaultBefore);
+  }, 2_400_000);
+
+  it('published no secret to the chain', async () => {
+    const l = await queryLedger();
+    const { assertNotInPublicState } = await import('../sim/harness.js');
+
+    // The same invariants the simulator asserts, now against state an indexer
+    // actually served back.
+    assertNotInPublicState(l, {
+      'seller note r': aliceNote.r,
+      'buyer note r': bobNote.r,
+      'sell order salt': orders.sellOrder.salt,
+      'buy order salt': orders.buyOrder.salt,
+      'seller viewing key': alice.viewKey,
+      'buyer viewing key': bob.viewKey,
+      'admin local secret': admin.localSecret,
+    });
+  }, 300_000);
+
 
 });
