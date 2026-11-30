@@ -14,7 +14,7 @@ Reviewed 2026-11-30 against `PRD.md`, `IMPLEMENTATION_PLAN.md`, the Compact sour
 | Disclosure | AES-GCM record envelopes and versioned journals authenticating every disclosed trade field | Scope/window completeness construction, durable record delivery, recovery and independent review |
 | Tier 2 Blind RFQ | Compiled commitment/digest primitives and SDK quote discovery/selection with two-sided quotes | **No on-chain fee escrow, inventory reservation, bond/slashing, or RFQ execution yet** |
 | Tier 3 | Adapter interface, validated bundler and deterministic mock | NightMode integration remains gated; custody, bridge and receipt proofs need an implementation |
-| Institutional application | SDK and simulator/devnet workflows | No end-user application, audit portal, HSM/MPC integration, or production service deployment |
+| Institutional application | Local branded SDK showcase with order preview, compiled-contract lifecycle, audit, withdrawal and blind quote discovery | Production wallet integration, audit portal, HSM/MPC integration and authenticated/durable service deployment remain unfinished |
 | Mainnet | Not released | Resolve engineering gates, independent circuit audit, maintenance authority custody and legal sign-off |
 
 ## Changes made in this pass
@@ -79,3 +79,7 @@ These are breaking changes to ledger layout, constructor arguments, witnesses an
 - `npm run release:evidence` inventories source and full generated artifacts. Its JSON is evidence of file identity, not evidence that tests or an audit passed.
 
 Mainnet readiness remains **blocked**. This status does not depend on an assumption that an external audit or NightMode integration has occurred.
+
+## Local showcase and demo
+
+`npm run dev` serves the lightweight interface and Node SDK bridge at `http://127.0.0.1:5173`. It executes actual SDK cryptography and the compiled in-memory simulator with synthetic identities/assets; no chain transaction or proof is submitted. UI HTTP and browser checks cover preview, settlement, five output notes, audit decryption/completeness/omission detection, withdrawal, RFQ signatures, stale-preview protection and 375/768/1600px layouts. `npm run build:web` produces the static interface; its SDK API still requires the Node bridge. Historical deployment metadata is explicitly qualified in `deployments/local.json`. The updated simulator flow accepts a lot count while preserving all default protocol regression behavior.

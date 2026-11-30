@@ -27,10 +27,10 @@ const hashFile = async (file) => {
   return { path: file, bytes: (await stat(path.join(root, file))).size, sha256: hash.digest('hex') };
 };
 const sourcePaths = (await walk('contracts')).filter((file) => !file.includes('/managed/') && /\.(compact|ts)$/.test(file));
-for (const directory of ['packages', 'src', 'scripts', 'test', 'docs']) {
-  sourcePaths.push(...(await walk(directory)).filter((file) => /\.(ts|mjs|md)$/.test(file)));
+for (const directory of ['packages', 'src', 'scripts', 'test', 'docs', 'web', 'assets', 'deployments']) {
+  sourcePaths.push(...(await walk(directory)).filter((file) => /\.(ts|mjs|md|js|cjs|py|html|css|svg|json)$/.test(file)));
 }
-sourcePaths.push('README.md', '.gitignore', 'package.json', 'package-lock.json', 'toolchain.json', 'compose.yml', 'tsconfig.json', 'vitest.config.ts');
+sourcePaths.push('README.md', 'brand.md', '.gitignore', 'package.json', 'package-lock.json', 'toolchain.json', 'compose.yml', 'tsconfig.json', 'vitest.config.ts');
 const artifactPaths = await walk('contracts/managed');
 const evidence = {
   generatedAt: new Date().toISOString(),
