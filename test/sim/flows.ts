@@ -43,8 +43,9 @@ export const LOTS = 500n;
  */
 export const runEpoch = async (
   venue: Venue,
-  opts: { bid: bigint; ask: bigint; sellLimit: bigint; buyLimit: bigint; marketOpen?: boolean },
+  opts: { bid: bigint; ask: bigint; sellLimit: bigint; buyLimit: bigint; marketOpen?: boolean; lots?: bigint },
 ) => {
+  const lots = opts.lots ?? LOTS;
   const alice = createAccount(); // the seller
   const bob = createAccount(); // the buyer
 
@@ -59,12 +60,12 @@ export const runEpoch = async (
     ask: opts.ask,
     marketOpen: opts.marketOpen,
   });
-  const economics = settlementAmounts(LOTS, price, FEE_BPS);
+  const economics = settlementAmounts(lots, price, FEE_BPS);
 
   const sellOrder = createOrder({
     side: SELL,
     assetId: EQUITY,
-    lots: LOTS,
+    lots,
     limitPrice: opts.sellLimit,
     expiry: venue.farFuture,
     owner: alice.ownerTag,
@@ -72,7 +73,7 @@ export const runEpoch = async (
   const buyOrder = createOrder({
     side: BUY,
     assetId: EQUITY,
-    lots: LOTS,
+    lots,
     limitPrice: opts.buyLimit,
     expiry: venue.farFuture,
     owner: bob.ownerTag,
@@ -95,7 +96,7 @@ export const runEpoch = async (
     inputNote: aliceNote,
     takeAsset: QUOTE,
     takeAmount: economics.sellerTake,
-    giveAmount: LOTS,
+    giveAmount: lots,
     price,
     epochNo,
   });
@@ -103,7 +104,7 @@ export const runEpoch = async (
     order: buyOrder,
     inputNote: bobNote,
     takeAsset: EQUITY,
-    takeAmount: LOTS,
+    takeAmount: lots,
     giveAmount: economics.buyerGive,
     price,
     epochNo,
