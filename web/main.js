@@ -75,6 +75,8 @@ $('#withdraw').addEventListener('click',() => action('Checking ownership, note m
   const result = await api('withdraw',{});
   $('#withdraw-result').hidden = false;
   $('#withdraw-result').innerHTML = `<strong>Simulator withdrawal complete</strong><br>${escape(result.amount)} ${escape(result.asset)} paid to a fresh synthetic recipient.<br>Spent note count: ${escape(result.spentNotes)} · Vault change preserved: ${result.changePreserved ? 'PASS' : 'FAIL'}<br><span class="muted">No chain transaction or real funds moved.</span>`;
+  if (result.asset === 'tNVDA') $('#equity-balance').innerHTML = '0 <small>tNVDA</small>';
+  else $('#quote-balance').innerHTML = '0 <small>USDG</small>';
   withdrawalAvailable = false; document.querySelectorAll('.lifecycle span')[5].classList.add('done');
   notify('Withdrawal authorized and executed in the compiled-contract simulator. Vault change is retained.', 'success');
 }));

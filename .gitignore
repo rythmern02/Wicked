@@ -9,3 +9,6 @@ dist/
 .tools/compact
 
 .tools/artifact-lock/
+
+out/
+__pycache__/
